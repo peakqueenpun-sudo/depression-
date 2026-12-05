@@ -278,13 +278,22 @@ def build_prompt(history: list[dict], cands: list[dict], intent: str | None) -> 
             "ตัวเลือกคำตอบ (คั่นกล่องด้วย / ):\n" + "\n".join(lines))
 
 
+def ollama_headers() -> dict:
+    """header ของทุกคำขอไป Ollama: ถ้าตั้ง OLLAMA_KEY (ใช้ตอน Render เรียก Ollama บนคอมผ่าน ollama_gate.py) จะแนบรหัสลับไปด้วย"""
+    h = {"content-type": "application/json", "user-agent": "jaidee-server"}
+    key = os.environ.get("OLLAMA_KEY", "").strip()
+    if key:
+        h["x-jaidee-key"] = key
+    return h
+
+
 def call_ollama_json(system: str, prompt: str, temperature: float = TEMPERATURE, timeout: float | None = None) -> dict:
     base = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
     body = json.dumps({"model": os.environ.get("OLLAMA_MODEL", "gemma4:26b"),
                        "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
                        "stream": False, "format": "json", "think": False, "keep_alive": "30m",
                        "options": {"temperature": temperature, "num_ctx": int(os.environ.get("OLLAMA_NUM_CTX", "4096"))}}).encode("utf-8")
-    req = urllib.request.Request(f"{base}/api/chat", data=body, method="POST", headers={"content-type": "application/json"})
+    req = urllib.request.Request(f"{base}/api/chat", data=body, method="POST", headers=ollama_headers())
     t = timeout or float(os.environ.get("OLLAMA_TIMEOUT", "90"))
     try:
         with urllib.request.urlopen(req, timeout=t) as r:
@@ -294,7 +303,7 @@ def call_ollama_json(system: str, prompt: str, temperature: float = TEMPERATURE,
             raise
         # โมเดลรุ่นเก่า (เช่น gemma2) บาง Ollama ไม่รับ "think" -> ลองใหม่โดยไม่ส่ง
         req = urllib.request.Request(f"{base}/api/chat", data=json.dumps({k: v for k, v in json.loads(body).items() if k != "think"}).encode("utf-8"),
-                                     method="POST", headers={"content-type": "application/json"})
+                                     method="POST", headers=ollama_headers())
         with urllib.request.urlopen(req, timeout=t) as r:
             return json.loads(json.loads(r.read().decode("utf-8"))["message"]["content"])
 
@@ -305,17 +314,21 @@ def ollama_startup_check() -> None:
     base = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
     model = os.environ.get("OLLAMA_MODEL", "gemma4:26b")
     try:
-        with urllib.request.urlopen(f"{base}/api/tags", timeout=5) as r:
+        with urllib.request.urlopen(urllib.request.Request(f"{base}/api/tags", headers=ollama_headers()), timeout=10) as r:
             names = {m.get("name") for m in json.loads(r.read().decode("utf-8")).get("models", [])}
+    except urllib.error.HTTPError as err:
+        hint = "รหัส OLLAMA_KEY ไม่ตรงกับในไฟล์ ollama_gate_key.txt" if err.code == 401 else f"HTTP {err.code}"
+        print(f"⚠️ ติดต่อ Ollama ที่ {base} ไม่ได้ ({hint}) — แชทจะใช้ระบบกฎไปก่อน")
+        return
     except Exception as err:
-        print(f"⚠️ ติดต่อ Ollama ที่ {base} ไม่ได้ ({type(err).__name__}) — เปิดแอป Ollama ก่อน แชทจะใช้ระบบกฎไปก่อน")
+        print(f"⚠️ ติดต่อ Ollama ที่ {base} ไม่ได้ ({type(err).__name__}) — เปิดแอป Ollama (และ tunnel ถ้าใช้) ก่อน แชทจะใช้ระบบกฎไปก่อน")
         return
     if model not in names and f"{model}:latest" not in names:
         print(f"⚠️ ไม่พบโมเดล {model} ใน Ollama — รัน: ollama pull {model}  (ตอนนี้มี: {', '.join(sorted(n for n in names if n)) or '-'})")
         return
     try:
         body = json.dumps({"model": model, "messages": [], "keep_alive": "30m"}).encode("utf-8")
-        req = urllib.request.Request(f"{base}/api/chat", data=body, method="POST", headers={"content-type": "application/json"})
+        req = urllib.request.Request(f"{base}/api/chat", data=body, method="POST", headers=ollama_headers())
         with urllib.request.urlopen(req, timeout=120) as r:
             r.read()
         print(f"✅ Ollama พร้อม: โหลด {model} เข้าหน่วยความจำแล้ว")

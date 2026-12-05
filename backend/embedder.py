@@ -32,9 +32,14 @@ def model_id(p: str | None = None) -> str:
     return "none"
 
 
-def _post(url: str, payload: dict, timeout: float) -> dict:
+def _ollama_headers() -> dict:
+    from .select_adapt import ollama_headers  # แนบรหัสลับ OLLAMA_KEY เหมือนการเรียกแชท (เฉพาะคำขอไป Ollama)
+    return ollama_headers()
+
+
+def _post(url: str, payload: dict, timeout: float, headers: dict | None = None) -> dict:
     req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), method="POST",
-                                 headers={"content-type": "application/json"})
+                                 headers=headers or {"content-type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
 
@@ -51,7 +56,7 @@ def embed(texts: list[str], p: str | None = None, timeout: float = 2.0, task: st
     if p == "ollama":
         base = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
         body = _post(f"{base}/api/embed", {"model": os.environ.get("OLLAMA_EMBED_MODEL", "bge-m3"), "input": texts,
-                                           "keep_alive": "30m"}, timeout)
+                                           "keep_alive": "30m"}, timeout, _ollama_headers())
         return [_unit(v) for v in body["embeddings"]]
     if p == "gemini":
         key = os.environ.get("GEMINI_API_KEY", "").strip()
