@@ -19,7 +19,6 @@
     ผู้ใช้เคยบอกว่าไม่อยากได้คำแนะนำ (advice_held), ข้อความสั้นเกินไป
 """
 import collections
-import re
 import os
 
 from .counsel_data import ALL_ITEMS
@@ -64,9 +63,6 @@ for _g, _ts in _EXTRA.items():
     GROUP_TOPICS[_g] |= _ts
 
 last_info: dict = {}
-# v44 ข้อความที่เล่าเหตุการณ์ใหม่ (มีคน + เวลา/การกระทำ) -> ไม่ใช้คำถามถัดไปในคลังตอบเฉยๆ ให้ระบบที่สะท้อนเรื่องใหม่ตอบ
-NEW_EVENT = re.compile(r"เมื่อวาน|เมื่อคืน|เมื่อเช้า|เมื่อกี้|วันนี้|ล่าสุด|เมื่อวันก่อน|(แม่|พ่อ|เพื่อน|แฟน|ครู|หัวหน้า|พี่|น้อง|เขา|เค้า|มัน)\S{0,4}"
-                       r"(ฉีก|ทิ้ง|ตี|ด่า|ว่า|บอก|โพสต์|เอา|ทำ|ตบ|ไล่|ยึด|ขว้าง|หัวเราะ|แชร์|ลง)")
 
 
 def _replies(it: dict):
@@ -129,32 +125,12 @@ def match(text: str, draft_topics: tuple) -> tuple[str | None, float]:
     return (iid, s) if s >= need else (None, s)
 
 
-def _fit(it: dict, parts: list[str], user_text: str) -> int:
-    """v44 คำตอบที่ตรงกับสิ่งที่ผู้ใช้เล่ามากกว่ามาก่อน: +1 ต่อคำสำคัญที่ทั้งผู้ใช้และคำตอบพูดถึง
-    -2 ต่อคำสำคัญที่คำตอบพูดถึงแต่ผู้ใช้ไม่ได้เล่า (เช่น ผู้ใช้เล่าว่าแฟนนอกใจ แต่คำตอบถาม "เลิกกันมานานเท่าไหร่")"""
-    from . import grounding
-    text = " ".join(parts)
-    low = user_text.lower()
-    score = 0
-    for k in it["kw"]:
-        if len(k) < 3:
-            continue
-        stem = k[:4] if len(k) > 5 else k
-        in_reply, in_user = stem in text, stem in low
-        if in_reply and in_user:
-            score += 1
-        elif in_reply:
-            score -= 2
-    return score - 2 * len(grounding.unsupported(text, user_text))
-
-
-def _pick_reply(it: dict, advice: bool, used: set, user_text: str = "") -> tuple[str, list[str]] | None:
+def _pick_reply(it: dict, advice: bool, used: set) -> tuple[str, list[str]] | None:
     opened = any(_said(parts, used) for parts in it["open"])
     for stage in (["solve"] if advice else ["deep", "open"] if opened else ["open", "deep"]):  # เปิดเรื่องแล้ว -> ถามลึก
-        fresh = [parts for parts in it[stage] if not _said(parts, used)]
-        if fresh:
-            best = max(fresh, key=lambda ps: _fit(it, ps, user_text))  # max คืนตัวแรกเมื่อคะแนนเท่ากัน (ลำดับเดิม)
-            return stage, list(best)
+        for parts in it[stage]:
+            if not _said(parts, used):
+                return stage, list(parts)
     return None  # ใช้ครบแล้ว -> ให้ระบบเดิมตอบ
 
 
@@ -175,18 +151,10 @@ def reply(history: list[dict], draft: dict) -> dict | None:
     if content_length(last) < 6:
         return None
     topic = draft.get("topic")
-    from . import story as S
-    before = " ".join(m["content"] for m in history[:-1] if m["sender"] == "user")
-    if S.third_party(last, before):
-        last_info.update(why="third_party")
-        return None  # v44 คนที่สามในเรื่องแฟนนอกใจ: ผู้จัดการบทสนทนารู้เรื่องทั้งหมด คลังจะเข้าใจผิดเป็นเรื่องเพื่อน/โดนแกล้งออนไลน์
     iid, score = match(last, (topic, draft.get("secondary_topic")))
     how = "match"
     if iid is None:
         prev = _previous_item(history)
-        if prev and content_length(last) >= 10 and (S.kinds_of(S.clean(last)) or NEW_EVENT.search(last)):
-            last_info.update(score=round(score, 3), why="new_event")
-            return None  # v44 ผู้ใช้เล่าเหตุการณ์ใหม่ ("เขาด่าเราต่อหน้าคนอื่นด้วย") -> ให้ระบบที่สะท้อนเรื่องใหม่ตอบ ไม่ถามคำถามถัดไปในคลังเฉยๆ
         if prev and (topic is None or topic in GROUP_TOPICS[ITEMS[prev]["group"]]):
             iid, how = prev, "follow"  # เล่าต่อเรื่องเดิม
     if iid is None:
@@ -194,8 +162,7 @@ def reply(history: list[dict], draft: dict) -> dict | None:
         return None
     used = {m["content"] for m in history if m["sender"] == "ai"}
     used_parts = {p for _s, _i, ps in _replies(ITEMS[iid]) for p in ps if any(p in u for u in used)}
-    all_user = " ".join(m["content"] for m in history if m["sender"] == "user")
-    picked = _pick_reply(ITEMS[iid], intent == "advice", used_parts, all_user)
+    picked = _pick_reply(ITEMS[iid], intent == "advice", used_parts)
     if not picked:
         last_info.update(item=iid, why="all_used")
         return None

@@ -12,6 +12,7 @@ import json
 import os
 import re
 import time
+import urllib.error
 import urllib.request
 
 from . import rag_engine
@@ -132,7 +133,7 @@ def _common(a: str, b: str) -> int:
     return difflib.SequenceMatcher(None, a, b, autojunk=False).find_longest_match(0, len(a), 0, len(b)).size
 
 
-def validate_adapt(out: dict, cands: list[dict], user_text: str, intent: str | None, story: str | None = None) -> tuple[list[str], str]:
+def validate_adapt(out: dict, cands: list[dict], user_text: str, intent: str | None) -> tuple[list[str], str]:
     """ด่านตรวจผลของ LLM คืน (กล่องข้อความ, "") ถ้าผ่าน หรือ ([], เหตุผล)"""
     from .ai import _ALLOWED_DIGITS, FORBIDDEN_PHRASES, _phone_like_numbers
     if not isinstance(out, dict):
@@ -171,10 +172,6 @@ def validate_adapt(out: dict, cands: list[dict], user_text: str, intent: str | N
         return [], "ทำเบอร์สายด่วนในร่างหาย"
     if any(h in text for h in HUMAN_CLAIM):
         return [], "อ้างว่าเป็นมนุษย์/ผู้เชี่ยวชาญ"
-    from . import grounding  # v44 ด่านตอบตรงเรื่อง: ห้ามอ้างเรื่องที่ผู้ใช้ไม่ได้เล่า (เช่น "เลิกกันมานานเท่าไหร่" ทั้งที่ยังไม่ได้เลิก)
-    bad = grounding.unsupported(text, story or user_text)
-    if bad:
-        return [], f"อ้างเรื่องที่ผู้ใช้ไม่ได้เล่า {bad}"
     if intent != "advice":
         added = [w for w in ADVICE_WORDS if w in text and w not in base]
         if added:
@@ -288,8 +285,42 @@ def call_ollama_json(system: str, prompt: str, temperature: float = TEMPERATURE,
                        "stream": False, "format": "json", "think": False, "keep_alive": "30m",
                        "options": {"temperature": temperature, "num_ctx": int(os.environ.get("OLLAMA_NUM_CTX", "4096"))}}).encode("utf-8")
     req = urllib.request.Request(f"{base}/api/chat", data=body, method="POST", headers={"content-type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout or float(os.environ.get("OLLAMA_TIMEOUT", "90"))) as r:
-        return json.loads(json.loads(r.read().decode("utf-8"))["message"]["content"])
+    t = timeout or float(os.environ.get("OLLAMA_TIMEOUT", "90"))
+    try:
+        with urllib.request.urlopen(req, timeout=t) as r:
+            return json.loads(json.loads(r.read().decode("utf-8"))["message"]["content"])
+    except urllib.error.HTTPError as err:
+        if err.code != 400:
+            raise
+        # โมเดลรุ่นเก่า (เช่น gemma2) บาง Ollama ไม่รับ "think" -> ลองใหม่โดยไม่ส่ง
+        req = urllib.request.Request(f"{base}/api/chat", data=json.dumps({k: v for k, v in json.loads(body).items() if k != "think"}).encode("utf-8"),
+                                     method="POST", headers={"content-type": "application/json"})
+        with urllib.request.urlopen(req, timeout=t) as r:
+            return json.loads(json.loads(r.read().decode("utf-8"))["message"]["content"])
+
+
+def ollama_startup_check() -> None:
+    """ตอนเปิดเซิร์ฟเวอร์ (LLM_PROVIDER=ollama): เช็กว่า Ollama เปิดอยู่และมีโมเดลไหม แล้วโหลดโมเดลเข้าการ์ดจอไว้ก่อน
+    ผู้ใช้คนแรกจะได้ไม่ต้องรอโหลดโมเดล ทำในเธรดแยก ไม่ทำให้เซิร์ฟเวอร์เปิดช้า"""
+    base = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
+    model = os.environ.get("OLLAMA_MODEL", "gemma4:26b")
+    try:
+        with urllib.request.urlopen(f"{base}/api/tags", timeout=5) as r:
+            names = {m.get("name") for m in json.loads(r.read().decode("utf-8")).get("models", [])}
+    except Exception as err:
+        print(f"⚠️ ติดต่อ Ollama ที่ {base} ไม่ได้ ({type(err).__name__}) — เปิดแอป Ollama ก่อน แชทจะใช้ระบบกฎไปก่อน")
+        return
+    if model not in names and f"{model}:latest" not in names:
+        print(f"⚠️ ไม่พบโมเดล {model} ใน Ollama — รัน: ollama pull {model}  (ตอนนี้มี: {', '.join(sorted(n for n in names if n)) or '-'})")
+        return
+    try:
+        body = json.dumps({"model": model, "messages": [], "keep_alive": "30m"}).encode("utf-8")
+        req = urllib.request.Request(f"{base}/api/chat", data=body, method="POST", headers={"content-type": "application/json"})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            r.read()
+        print(f"✅ Ollama พร้อม: โหลด {model} เข้าหน่วยความจำแล้ว")
+    except Exception as err:
+        print(f"⚠️ โหลดโมเดล {model} ไม่สำเร็จ ({type(err).__name__}: {err}) — แชทจะใช้ระบบกฎไปก่อน")
 
 
 def call_llm_json(prov: str, system: str, prompt: str, temperature: float = TEMPERATURE) -> dict:
@@ -327,7 +358,6 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     if level == "high":
         return {**result, "conf_reason": why_conf}
     last = next((m["content"] for m in reversed(history) if m["sender"] == "user"), "")
-    story = " ".join(m["content"] for m in history if m["sender"] == "user")  # v44 ใช้ตรวจว่าคำตอบไม่อ้างเรื่องที่ผู้ใช้ไม่ได้เล่า
     conf = draft.get("confidence")
     sure = draft.get("topic") if (conf is not None and conf >= CONF_SURE) or level == "adapt" else None  # ไม่มั่นใจหัวข้อ -> ไม่กรองตามหัวข้อ ให้ LLM เทียบเอง
     try:
@@ -360,7 +390,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     t0 = time.perf_counter()
     try:
         out = call_llm_json(prov, SYSTEM, build_prompt(history, cands, draft.get("intent")))
-        parts, why = validate_adapt(out, cands, last, draft.get("intent"), story)
+        parts, why = validate_adapt(out, cands, last, draft.get("intent"))
     except Exception as err:  # noqa: BLE001  ล่ม ช้า JSON พัง -> ร่างของระบบ
         out, parts, why = None, [], f"เรียก LLM ไม่สำเร็จ: {type(err).__name__}: {err}"
     meta["llm_ms"] = round((time.perf_counter() - t0) * 1000, 1)
@@ -375,7 +405,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     if POLISH:
         fixed, notes = polish(parts, ch, last)
         if notes:
-            again, why2 = validate_adapt({"choice": out["choice"], "reply_parts": fixed}, cands, last, draft.get("intent"), story)
+            again, why2 = validate_adapt({"choice": out["choice"], "reply_parts": fixed}, cands, last, draft.get("intent"))
             if again:
                 parts = again
             else:

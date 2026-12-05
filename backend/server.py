@@ -8,6 +8,7 @@
 เพราะอยู่ที่ origin เดียวกัน (พอร์ตเดียวกัน) จึงไม่ต้องกังวลเรื่อง CORS เลย
 """
 import json
+import os
 import mimetypes
 import re
 import time
@@ -981,6 +982,12 @@ def run_server(port: int = 4000):
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     print(f"🚀 เซิร์ฟเวอร์รันที่ http://localhost:{port}")
     print(f"🤖 โหมด AI: {ai_mode()}")
+    from .ai import llm_provider
+    if llm_provider() == "ollama":
+        import threading
+        from .select_adapt import ollama_startup_check
+        print(f"🦙 แชทใช้ Ollama: {os.environ.get('OLLAMA_MODEL', 'gemma4:26b')} ที่ {os.environ.get('OLLAMA_URL', 'http://localhost:11434')}")
+        threading.Thread(target=ollama_startup_check, daemon=True).start()
     print(f"💬 แชทบอทเวอร์ชัน: {CHATBOT_BUILD} (ตอบไม่เกิน {MAX_BUBBLES} กล่องต่อครั้ง)")
     try:
         server.serve_forever()

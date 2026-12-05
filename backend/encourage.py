@@ -459,15 +459,10 @@ def deepen(history: list[dict], intent: str, parts: list[str], used_text: str) -
 TOPIC_WORDS = ["เงิน", "งาน", "เรียน", "สอบ", "เพื่อน", "แฟน", "ความรัก", "ที่บ้าน", "ครอบครัว"]
 
 
-IDENTITY_WORDS = ("เพื่อน", "แฟน", "แม่", "พ่อ", "ครู", "พี่", "น้อง", "หัวหน้า")
-
-
 def denied_topics(users: list[str]) -> set:
     out = set()
     for u in users:
         for w in TOPIC_WORDS:
-            if w.startswith(IDENTITY_WORDS) and re.search(r"(ไม่ใช่|ไม่ได้เป็น)\S{0,2}" + w, u) and not re.search(r"ไม่ใช่เรื่อง|ไม่ได้(พูด|บอก)", u):
-                continue  # v44 "ไม่ใช่เพื่อน" = คนนั้นไม่ใช่เพื่อน (ผู้จัดการบทสนทนาแก้ให้แล้ว) ไม่ใช่ห้ามพูดคำว่าเพื่อนอีก
             if re.search(r"(ไม่ใช่|ไม่ได้(พูด|บอก|หมายถึง|ถาม)|ยังไม่ได้(พูด|บอก))(ถึง)?(ว่า)?(เป็น)?(เรื่อง)?\S{0,6}" + w, u):
                 out.add(w)
     return out
