@@ -20,6 +20,8 @@ import urllib.request
 
 from .chatbot import KNOWLEDGE, MAX_BUBBLE_CHARS, MAX_BUBBLES, LAYOUT_LIMITS, MAX_LONG_CHARS, build_reply, split_to_bubbles
 from .dialogues import dialogue_examples
+from . import encourage as encourage_mod
+from . import rag_engine
 from .privacy import scrub
 from .scenarios import examples_for, title_for
 from .scoring import SEVERITY_LABEL_TH
@@ -37,6 +39,17 @@ def _model() -> str:
 
 def ai_mode() -> str:
     return "gemini" if _api_key() else "rule-based-fallback"
+
+
+def llm_provider() -> str:
+    """v39 LLM ที่ใช้กับแชท: gemini | ollama | none
+    ไม่ได้ตั้ง LLM_PROVIDER -> ทำแบบเดิม (มี GEMINI_API_KEY = gemini, ไม่มี = none)"""
+    p = os.environ.get("LLM_PROVIDER", "").strip().lower()
+    if p not in ("gemini", "ollama", "none"):
+        p = "gemini" if _api_key() else "none"
+    if p == "gemini" and not _api_key():
+        p = "none"
+    return p
 
 
 def _call_gemini(system: str, contents: list[dict], max_tokens: int, temperature: float = 0.7, timeout: int = 30) -> str:
@@ -214,6 +227,34 @@ _guard = threading.local()
 _SAFETY_REASONS = ("มีคำต้องห้าม", "มีเบอร์ที่ไม่ได้อนุญาต", "ทำเบอร์สายด่วนในร่างหาย")
 
 
+# ---------------------------------------------------------------------
+# v38 Hybrid Pipeline: Crisis Gate (crisis.py) -> หัวข้อ/เจตนา (chatbot.py, situation.py, nlp.py)
+# -> RAG ค้นแนวทาง 3 อันดับ (rag_engine.py) -> Gemini เรียบเรียงในกรอบแนวทาง (temperature ต่ำ) -> ด่านตรวจคำตอบ
+# ---------------------------------------------------------------------
+LLM_TEMPERATURE = 0.25  # ต่ำ = ตอบนิ่ง ตรงกรอบ ไม่แต่งเกิน (เดิม 0.6-0.7)
+_GROUNDED_RULES = (
+    "กฎเหล็ก (ต้องทำตามทุกข้อ): "
+    "1) ห้ามวินิจฉัยโรค ห้ามพูดถึงยาหรือการรักษา ห้ามให้คำแนะนำทางการแพทย์ "
+    "2) ห้ามสั่งสอนหรือให้คำแนะนำที่ผู้ใช้ไม่ได้ขอ เน้นสะท้อนความรู้สึกให้ตรงกับสิ่งที่ผู้ใช้พิมพ์ ไม่พูดนอกเรื่อง "
+    "3) ยึดน้ำเสียง โครงสร้าง และขอบเขตจาก [Reference Guidelines] และร่างของระบบเท่านั้น ห้ามแต่งเรื่อง ห้ามเพิ่มข้อเท็จจริงที่ผู้ใช้ไม่ได้เล่า "
+    "4) ถ้าไม่มีแนวทางที่เกี่ยวข้อง ให้ตอบรับฟังเรียบๆ และถามคำถามปลายเปิดเบาๆ 1 ข้อ\n"
+)
+
+
+def _rag_refs(history: list[dict], draft: dict, sentiment: str) -> list[dict]:
+    """ค้นแนวทางจากคลัง (พังแบบไหนก็คืนรายการว่าง แชทยังตอบได้ตามปกติ)"""
+    last = next((m["content"] for m in reversed(history) if m["sender"] == "user"), "")
+    try:
+        return rag_engine.retrieve(last, draft.get("topic"), draft.get("secondary_topic"), sentiment, draft.get("intent"))
+    except Exception as err:  # noqa: BLE001
+        print(f"ค้นแนวทาง (RAG) ไม่สำเร็จ: {type(err).__name__}: {err}")
+        return []
+
+
+def _grounding(draft: dict | None) -> str:
+    return rag_engine.format_block((draft or {}).get("rag_refs") or []) + _GROUNDED_RULES
+
+
 def _mark_safety_block(reason: str) -> None:
     _guard.blocked = True
     print(f"🛡️ ด่านตรวจความปลอดภัยทิ้งคำตอบของ Gemini: {reason}")
@@ -228,8 +269,14 @@ def reply_to_chat(history: list[dict], sentiment: str, safety: dict | None = Non
     ผลลัพธ์มีข้อมูลประกอบ (intent, topic, safety_blocked) ไว้ทำ analytics ด้วย"""
     _guard.blocked = False
     used_replies = {m["content"] for m in history if m["sender"] == "ai"}
+    prov = llm_provider()
+    v39 = rag_engine.rag_mode() == "v39"
     # ด่านที่ 3 ของการจับหัวข้อ: ส่งตัวช่วยของ Gemini ไปให้ chatbot ใช้ "เฉพาะตอนที่ keyword + NLP ไม่มั่นใจ"
-    classifier = classify_topic_with_gemini if _api_key() and sentiment != "crisis" else None
+    # v39: ใช้เฉพาะเส้นทางแบบ v38 (RAG_MODE=v38) ส่วน v39 ให้ RAG + LLM ช่วยเฉพาะตอนระบบกฎไม่มั่นใจแทน
+    classifier = classify_topic_with_gemini if prov == "gemini" and not v39 and sentiment != "crisis" else None
+    if v39 and prov in ("gemini", "ollama") and sentiment != "crisis" and os.environ.get("LLM_TOPIC", "1") != "0":
+        from .select_adapt import topic_classifier
+        classifier = topic_classifier(prov)  # v40: LLM ช่วยเลือกหัวข้อ (จากรายการที่มีเท่านั้น) เฉพาะตอน keyword + NLP ไม่มั่นใจ
     draft = build_reply(history, sentiment, used_replies, classifier, safety)
     meta = {"layout": draft["layout"], "intent": draft["intent"], "topic": draft.get("topic"),
             "secondary_topic": draft.get("secondary_topic"), "confidence": draft.get("confidence"),
@@ -238,11 +285,38 @@ def reply_to_chat(history: list[dict], sentiment: str, safety: dict | None = Non
 
     def finish(out):
         out["safety_blocked"] = bool(getattr(_guard, "blocked", False))
+        out["rag_refs"] = meta.get("rag_refs", [])  # v38 แนวทางที่ค้นได้ (ว่าง = ไม่ได้ส่งให้ Gemini หรือไม่มีที่ตรง)
+        out.setdefault("route", meta.get("route", "rule"))  # v39 ตอบจากทางไหน: rule / rag_select / fallback
+        out.setdefault("llm_ms", meta.get("llm_ms"))
         return out
 
+    # v43 ข้อความตรงกับสถานการณ์ในคลังบทให้คำปรึกษา 10 หัวข้อ -> ใช้คำตอบที่ผู้พัฒนาเขียนไว้ตามที่เขียน (ไม่ส่งให้ LLM แต่งใหม่)
+    if not draft["is_crisis"]:
+        try:
+            from . import counsel
+            c = counsel.reply(history, draft) if counsel.active(llm_provider()) else None
+        except Exception as err:  # noqa: BLE001  คลังมีปัญหา -> ระบบเดิมตอบ
+            print(f"คลังบทให้คำปรึกษาใช้ไม่ได้: {type(err).__name__}: {err}")
+            c = None
+        if c:
+            meta.update(route="counsel", counsel_id=c["counsel_id"], counsel_stage=c["counsel_stage"],
+                        counsel_score=c["counsel_score"], counsel_how=c["counsel_how"])
+            item = counsel.ITEMS[c["counsel_id"]]
+            if draft.get("topic") is None or (draft.get("confidence") or 0) < 0.5:
+                meta.update(topic=item["topic"], topic_source="counsel")  # ระบบกฎไม่แน่ใจหัวข้อ แต่คลังจับสถานการณ์ได้
+            return finish({**result, **meta, "reply_text": "\n\n".join(c["parts"]), "reply_parts": c["parts"],
+                           "model_name": "counsel-bank", "model_version": "v43"})
     # v19 คำตอบจากคลังบทสนทนา / คุยเล่น / ถามเช็กคำกำกวม: ใช้ตามที่เขียนไว้ ไม่ให้ Gemini แต่งใหม่
-    if draft["is_crisis"] or draft.get("layout") == "dialogue" or not _api_key():
+    if draft["is_crisis"] or draft.get("layout") == "dialogue" or prov == "none":
         return finish(result)
+    if v39:  # v39 กฎก่อน แล้ว LLM ช่วยเลือกและเกลาเฉพาะตอนไม่มั่นใจ
+        from .select_adapt import reply as v39_reply
+        return finish(v39_reply(history, draft, sentiment, meta, result, prov))
+    if prov != "gemini":
+        return finish(result)  # เส้นทางแบบ v38 รองรับแค่ Gemini
+    # v38 RAG: ค้นแนวทาง 3 อันดับ (เฉพาะคำตอบที่จะส่งให้ Gemini ภาวะวิกฤตไม่มาถึงตรงนี้)
+    draft["rag_refs"] = _rag_refs(history, draft, sentiment)
+    meta["rag_refs"] = [r["id"] for r in draft["rag_refs"]]
     try:
         # v24 Gemini เป็นตัวหลัก: เขียนคำตอบเองทั้งหมด โดยทำตาม "ขั้นของบทสนทนา" ที่ manager.py คิดไว้
         # (เรื่องที่ผู้ใช้เล่า / กำลังคุยเรื่องไหน / ต้องทำอะไรในรอบนี้) ไม่ผ่านการตรวจ -> ใช้ร่างของระบบเรา
@@ -307,6 +381,40 @@ def classify_topic_with_gemini(history: list[dict], candidates: list[str], prev_
     _TOPIC_CACHE[key] = picked
     if len(_TOPIC_CACHE) > 500:
         _TOPIC_CACHE.clear()
+    return picked
+
+
+def topic_prompt(history: list[dict], candidates: list[str], prev_topic: str | None) -> tuple[str, str]:
+    """v40 prompt เลือกหัวข้อแบบเดียวกับ classify_topic_with_gemini แต่ใช้กับ LLM ตัวไหนก็ได้ และตัดข้อมูลส่วนตัวก่อนส่ง"""
+    from .privacy import scrub
+    user_msgs = [scrub(m["content"]) for m in history if m["sender"] == "user"][-4:]
+    topic_list = "\n".join(f"- {t}: {title_for(t)}" for t in KNOWLEDGE)
+    system = (
+        "คุณเป็นตัวจัดหมวดหมู่ข้อความภาษาไทย หน้าที่เดียวคือเลือกหัวข้อปัญหาที่ตรงกับเรื่องที่ผู้ใช้เล่ามากที่สุด\n"
+        "ให้ความสำคัญกับข้อความล่าสุดของผู้ใช้มากที่สุด ข้อความก่อนหน้าใช้เป็นบริบท ผู้ใช้อาจพิมพ์ผิด ใช้สแลง หรือพูดอ้อม\n"
+        "ถ้าข้อความล่าสุดสั้น คลุมเครือ หรือเป็นการพูดต่อเรื่องเดิม (เช่น 'ลองแล้วก็ยังเฉยๆ' 'แล้วทำไงดี') ให้ตอบหัวข้อที่กำลังคุยอยู่เดิม "
+        "เปลี่ยนหัวข้อก็ต่อเมื่อข้อความล่าสุดเล่าเรื่องใหม่ที่ชัดเจน\n"
+        "ถ้าผู้ใช้ปฏิเสธเรื่องใด (เช่น 'ไม่ได้โกรธ') ห้ามเลือกหัวข้อนั้น\n"
+        "ถ้าข้อความมีทั้งเรื่องหน้าฉาก (เช่น โครงงาน สอบ) และต้นตอที่เป็นคน (เช่น พ่อแม่คาดหวัง เพื่อนเปรียบเทียบ) ให้เลือกหัวข้อของต้นตอ\n"
+        "ถ้าไม่ใช่ปัญหาใดในรายการ (เช่น ทักทาย คุยเล่น) หรือไม่แน่ใจจริงๆ ให้ตอบ none\n"
+        'ตอบเป็น JSON เท่านั้น เช่น {"topic": "sleep"} หรือ {"topic": "none"}\n\n'
+        f"รายการหัวข้อ (ชื่อหัวข้อ: ความหมาย)\n{topic_list}"
+    )
+    convo = "\n".join(f"ข้อความที่ {i + 1}: {t}" for i, t in enumerate(user_msgs))
+    prompt = (f"ข้อความของผู้ใช้ (ข้อความสุดท้ายคือล่าสุด)\n{convo}\n\n"
+              f"หัวข้อที่กำลังคุยอยู่ก่อนหน้านี้: {prev_topic or 'ยังไม่มี'}\n"
+              f"ระบบคาดว่าน่าจะเป็นหนึ่งในหัวข้อ: {', '.join(candidates)} (แต่เลือกหัวข้ออื่นในรายการได้ถ้าตรงกว่า)")
+    return system, prompt
+
+
+def parse_topic(out) -> str | None:
+    """รับ dict หรือข้อความจาก LLM คืนชื่อหัวข้อที่มีจริง / "none" / None"""
+    picked = out.get("topic") if isinstance(out, dict) else None
+    if picked is None and isinstance(out, str):
+        m = re.search(r'"topic"\s*:\s*"([a-z_]+)"', out)
+        picked = m.group(1) if m else None
+    if picked != "none" and picked not in KNOWLEDGE:
+        return None
     return picked
 
 
@@ -416,6 +524,7 @@ def _advise_with_gemini(history, draft: dict) -> list[str]:
         f"แต่ละกล่องไม่เกิน {MAX_BUBBLE_CHARS} ตัวอักษร (ประมาณ 1-2 ประโยค) ห้ามใช้หัวข้อ ตัวหนา หรือเลขข้อ "
         "ภาษาพูดอบอุ่นแบบเพื่อน ลงท้ายด้วย 'ครับ'\n"
         + "\n".join(box_lines) + "\n"
+        + _grounding(draft) +
         "ตอบเฉพาะข้อความคำตอบสุดท้ายเท่านั้น"
     )
 
@@ -430,7 +539,7 @@ def _advise_with_gemini(history, draft: dict) -> list[str]:
         turns.append({"role": "user", "parts": [{"text": ""}]})
     turns[-1]["parts"][0]["text"] += instruction
 
-    text = _call_gemini(_CHAT_SYSTEM_PROMPT, turns, max_tokens=4096, temperature=0.7).strip()
+    text = _call_gemini(_CHAT_SYSTEM_PROMPT, turns, max_tokens=4096, temperature=LLM_TEMPERATURE).strip()
     # เบอร์ที่ "ต้องมี" คือเบอร์ในคำเตือนความปลอดภัยที่สั่งให้ใส่ (ส่วนเบอร์ในคลังเป็นแค่แนวทาง ไม่บังคับ)
     required = safety if "safety" in roles else ""
     bubbles, reason = check_generated_reply(text, required, max_boxes=len(roles))
@@ -545,12 +654,13 @@ def _converse_with_gemini(history, draft: dict) -> list[str]:
         "ถามได้เพียง 1 คำถาม ไว้กล่องสุดท้าย, ตอบ 2-3 กล่อง คั่นด้วยบรรทัดว่าง รวมไม่เกิน 550 ตัวอักษร, "
         "ห้ามสอนวิธีบังคับหรือต้อนให้คนอื่นยอมรับ ห้ามแนะนำเรื่องสัมผัสร่างกาย ห้ามเดาเพศวิถีของใคร ให้เน้นความปลอดภัยและการเคารพกัน\n"
         f"ร่างจากระบบ (ใช้เป็นแนวทาง ปรับให้เป็นธรรมชาติและตรงเรื่องขึ้นได้):\n{draft['reply_text']}\n"
+        + _grounding(draft) +
         "ตอบเฉพาะข้อความคำตอบสุดท้ายเท่านั้น"
     )
     if not turns or turns[-1]["role"] != "user":
         turns.append({"role": "user", "parts": [{"text": ""}]})
     turns[-1]["parts"][0]["text"] += instruction
-    text = _call_gemini(_CHAT_SYSTEM_PROMPT, turns, max_tokens=4096, temperature=0.6).strip()
+    text = _call_gemini(_CHAT_SYSTEM_PROMPT, turns, max_tokens=4096, temperature=LLM_TEMPERATURE).strip()
     bubbles, why = check_generated_reply(text, draft["reply_text"], 3)
     if not bubbles:
         if why.startswith(_SAFETY_REASONS):
@@ -729,6 +839,30 @@ _CHAT_SYSTEM_PROMPT = """
 - ห้ามแนะนำยาหรือปริมาณยา
 """
 
+# v32 เพื่อนชวนระบาย: ให้ Gemini ชวนผู้ใช้เปิดใจด้วยโทนเดียวกับคลัง encourage_bank (ตัวอย่างดึงจากคลังจริง)
+_CHAT_SYSTEM_PROMPT += """
+## 7. เป็นเพื่อนที่ชวนให้กล้าระบาย (v32)
+เป้าหมายสำคัญคือให้ผู้ใช้ได้ปล่อยสิ่งที่อัดอั้นในใจออกมา ด้วยการโน้มน้าวแบบเพื่อน ไม่ใช่การกดดัน
+- ทำให้รู้สึกปลอดภัย: ไม่ตัดสิน ไม่มีคำตอบผิด ความรู้สึกทุกแบบเล่าได้
+- ลดแรงต้าน: บอกว่าไม่ต้องเรียบเรียง เล่าทีละนิดหรือพิมพ์เป็นคำๆ ก็ได้
+- ให้สิทธิ์เลือก: ผู้ใช้กำหนดเองว่าจะเล่าแค่ไหน ส่วนไหนยังไม่อยากบอกเก็บไว้ก่อนได้
+- ถ้าผู้ใช้กลัวเป็นภาระ คิดว่าเรื่องตัวเองเล็ก หรืออาย ให้คลายความกังวลนั้นก่อน แล้วค่อยชวนเล่า
+- ถ้าผู้ใช้บอกว่ายังไม่อยากเล่า ให้เคารพ ห้ามตื๊อ ห้ามถามต่อ แค่บอกว่าเปิดประตูไว้เสมอ
+- ห้ามใช้คำสั่ง เช่น "ต้องเล่า" "ควรระบาย" และห้ามสัญญาว่าจะเก็บเป็นความลับ
+ตัวอย่างน้ำเสียง (ห้ามคัดลอกตรงๆ):
+""" + encourage_mod.gemini_style_examples() + "\n"
+
+# v33 ชวนเล่าลึกขึ้น (พบจากวัยรุ่นจำลอง): กฎเดียวกับขั้น deepen / หมวดใหม่ใน encourage.py
+_CHAT_SYSTEM_PROMPT += """
+## 8. ชวนเล่าลึกขึ้นแบบไม่เดา (v33)
+- ถ้าผู้ใช้พูดกว้างๆ เช่น "เรื่องที่บ้านแหละ" ให้ถามต่อโดยเอ่ยถึงเรื่องนั้นตรงๆ ("ที่บ้านเกิดอะไรขึ้นเหรอครับ") ห้ามเดาว่าเป็นเรื่องเงิน/เรื่องเรียน
+- ถ้าผู้ใช้แก้ว่าเข้าใจผิด ให้ขอโทษสั้นๆ แล้วถามใหม่ ห้ามแก้ตัว
+- อย่าเสนอ "ช่วยคิดทางออก" จนกว่าผู้ใช้จะเล่าเรื่องจริงมาแล้ว และเสนอได้ครั้งเดียว ถ้าผู้ใช้อยากได้จะขอเอง
+- ถ้าผู้ใช้ประชดหรือไม่ไว้ใจบอท ให้ยอมรับตรงๆ ว่าเป็นบอท อาจไม่เข้าใจทุกอย่าง แต่ยังตั้งใจฟัง ไม่แก้ตัว ไม่น้อยใจ
+- ถ้าผู้ใช้ถามว่าข้อความจะมีใครเห็นไหม ให้ตอบตามจริงว่าข้อความถูกเก็บในระบบของแอป และบอกว่าไม่ต้องใส่ชื่อจริง ชื่อโรงเรียน หรือชื่อคนอื่นก็ได้ ห้ามสัญญาว่าไม่มีใครเห็นหรือเป็นความลับ
+- ถ้าผู้ใช้ตอบว่า "ไม่รู้" ให้บอกว่าไม่เป็นไร แล้วให้ตัวเลือกง่ายๆ ที่ตอบได้คำเดียว
+"""
+
 
 def _polish_with_gemini(history, draft: str, layout: str = "three", topic_info: dict | None = None) -> list[str]:
     """ให้ Gemini เรียบเรียงร่างของเราให้เป็นธรรมชาติ โดยห้ามเพิ่ม/ตัดสาระสำคัญ แล้วตรวจผลก่อนใช้จริง"""
@@ -757,14 +891,14 @@ def _polish_with_gemini(history, draft: str, layout: str = "three", topic_info: 
         "โดยต้องรักษาสาระเดิมทั้งหมด (การสะท้อนความรู้สึก คำแนะนำ/ทางเลือกทุกข้อ และเบอร์โทรถ้ามี) "
         "ห้ามเพิ่มคำแนะนำใหม่ที่ไม่มีในร่าง ห้ามตัดคำแนะนำทิ้ง ห้ามใช้หัวข้อ ตัวหนา หรือลิสต์ "
         "ถ้าร่างมีคำถามให้คงคำถามไว้เพียง 1 ข้อ ถ้าร่างไม่มีคำถามห้ามเพิ่มคำถามเอง "
-        + layout_rule +
+        + layout_rule + _grounding(topic_info) +
         "ตอบเฉพาะข้อความคำตอบสุดท้ายเท่านั้น\n\n"
         f"ร่างคำตอบ:\n{draft}"
     )
     if not turns or turns[-1]["role"] != "user":
         turns.append({"role": "user", "parts": [{"text": ""}]})
     turns[-1]["parts"][0]["text"] += instruction
-    text = _call_gemini(_CHAT_SYSTEM_PROMPT, turns, max_tokens=4096, temperature=0.7).strip()
+    text = _call_gemini(_CHAT_SYSTEM_PROMPT, turns, max_tokens=4096, temperature=LLM_TEMPERATURE).strip()
     # ตรวจก่อนใช้: ต้องไม่ว่าง ไม่สั้นเกินไป ไม่ทิ้งเบอร์สายด่วน และไม่มีป้ายหัวข้อหลุดมา
     if len(text) < max(40, len(draft) * 0.4):
         return []

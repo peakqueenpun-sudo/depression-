@@ -1,4 +1,4 @@
-"""ตัวจัดตารางแจ้งเตือนทำแบบประเมินรายสัปดาห์ — รันเป็น background thread ธรรมดา
+"""ตัวจัดตารางแจ้งเตือน (v31: ตามปฏิทินแจ้งเตือนใน reminders.py) — รันเป็น background thread ธรรมดา
 (ไม่ต้องใช้ไลบรารีอย่าง APScheduler หรือ node-cron) วนทุก 60 วินาที:
   1) ถ้าวันนี้ตรงกับวันที่ผู้ใช้คนไหนตั้งแจ้งเตือนไว้ และยังไม่เคยสร้างของวันนี้ → สร้างแถวใหม่
   2) แจ้งเตือนที่ถึงเวลาแล้ว → "ส่ง" (ในต้นแบบนี้คือ print ออก terminal)
@@ -9,56 +9,22 @@ import uuid
 from datetime import datetime, timezone
 
 from .db import get_conn
+from .reminders import generate_for_user
 from .security import now_iso
 
 CHECK_INTERVAL_SECONDS = 60
 
 
 def _generate_todays_reminders(conn):
-    now = datetime.now()
-    day_of_week = (now.weekday() + 1) % 7  # Python: จันทร์=0 ... ปรับให้ 0=อาทิตย์เหมือนฝั่งเว็บ
-    today_str = now.date().isoformat()
-
-    prefs = conn.execute(
-        """
-        SELECT np.user_id, np.time_of_day, u.display_name
-        FROM notification_preferences np
-        JOIN users u ON u.user_id = np.user_id AND u.deleted_at IS NULL
-        WHERE np.reminder_enabled = 1 AND np.day_of_week = ?
-        """,
-        (day_of_week,),
+    """v31 ใช้ปฏิทินแจ้งเตือนใหม่ (reminders.py) แทนแจ้งเตือนรายสัปดาห์แบบเดิม"""
+    users = conn.execute(
+        "SELECT DISTINCT rs.user_id FROM reminder_schedules rs JOIN users u ON u.user_id = rs.user_id AND u.deleted_at IS NULL "
+        "WHERE rs.enabled = 1"
     ).fetchall()
-
-    for pref in prefs:
-        existing = conn.execute(
-            """
-            SELECT 1 FROM notifications
-            WHERE user_id = ? AND type = 'weekly_reminder' AND substr(scheduled_at, 1, 10) = ?
-            """,
-            (pref["user_id"], today_str),
-        ).fetchone()
-        if existing:
-            continue
-
-        hh, mm = pref["time_of_day"].split(":")[:2]
-        scheduled_at = now.replace(hour=int(hh), minute=int(mm), second=0, microsecond=0)
-
-        conn.execute(
-            """
-            INSERT INTO notifications (notification_id, user_id, type, title, body, scheduled_at, status, created_at)
-            VALUES (?, ?, 'weekly_reminder', ?, ?, ?, 'pending', ?)
-            """,
-            (
-                uuid.uuid4().hex,
-                pref["user_id"],
-                "ถึงเวลาทำแบบประเมิน 9Q ประจำสัปดาห์แล้ว",
-                f"สวัสดีคุณ {pref['display_name']} อย่าลืมทำแบบประเมินสุขภาพใจประจำสัปดาห์นี้นะคะ ใช้เวลาไม่ถึง 2 นาที",
-                scheduled_at.isoformat(),
-                now_iso(),
-            ),
-        )
-        print(f"[reminder] สร้างการแจ้งเตือนให้ user {pref['user_id']} เวลา {scheduled_at.isoformat()}")
-    conn.commit()
+    for u in users:
+        made = generate_for_user(conn, u["user_id"])
+        if made:
+            print(f"[reminder] สร้างการแจ้งเตือน {made} รายการให้ user {u['user_id']}")
 
 
 def _deliver_due_notifications(conn):

@@ -27,6 +27,15 @@ CREATE TABLE IF NOT EXISTS users (
     deleted_at TEXT
 );
 
+-- v37 ลิงก์ตั้งรหัสผ่านใหม่ (เก็บแค่ hash ของ token, ใช้ได้ครั้งเดียว)
+CREATE TABLE IF NOT EXISTS password_resets (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
@@ -173,6 +182,29 @@ CREATE TABLE IF NOT EXISTS consent_logs (
     created_at TEXT NOT NULL
 );
 
+-- v30 สมุดบันทึกความรู้สึก (mood 1-5: แย่มาก ไม่ค่อยดี เฉยๆ ดี ดีมาก)
+-- v31 ปฏิทินแจ้งเตือน (แยกเรื่อง 9Q กับบันทึกความรู้สึก)
+CREATE TABLE IF NOT EXISTS reminder_schedules (
+    user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    interval_days INTEGER NOT NULL DEFAULT 14,
+    start_date TEXT NOT NULL,
+    time_of_day TEXT NOT NULL DEFAULT '19:00',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, kind)
+);
+
+CREATE TABLE IF NOT EXISTS journal_entries (
+    entry_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    mood INTEGER NOT NULL CHECK (mood BETWEEN 1 AND 5),
+    content TEXT NOT NULL DEFAULT '',
+    crisis_level TEXT NOT NULL DEFAULT 'NONE',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_journal_user ON journal_entries(user_id, created_at);
+
 -- v20 ข้อมูลวิจัย (ใช้เมื่อยังไม่ได้ตั้งค่า Supabase ดู research_log.py)
 CREATE TABLE IF NOT EXISTS research_logs (
     log_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -223,6 +255,9 @@ def _migrate_existing_db(conn) -> None:
     for col, ddl in (("research_consent", "INTEGER NOT NULL DEFAULT 0"), ("age_band", "TEXT"), ("guardian_ack", "INTEGER NOT NULL DEFAULT 0")):
         if col not in existing_columns:
             conn.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl}")
+    # v37 ผู้ดูแลรีเซ็ตรหัสให้ -> ผู้ใช้ต้องตั้งรหัสใหม่ตอนเข้าสู่ระบบ
+    if "must_change_password" not in existing_columns:
+        conn.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")
     # v14: ข้อมูล guardrail ใน log
     log_cols = {row["name"] for row in conn.execute("PRAGMA table_info(chat_analytics_logs)").fetchall()}
     for col in ("crisis_source", "crisis_context", "age_group", "guardrail_reasons_json"):

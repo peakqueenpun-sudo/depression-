@@ -19,11 +19,13 @@ from pathlib import Path
 
 from .ai import ai_mode, analyze_assessment, classify_crisis_with_gemini, gemini_crisis_enabled, reply_to_chat
 from .chatbot import CHATBOT_BUILD, CHECK_IN_REPLY, MAX_BUBBLES
-from .analytics import build_assessment_output, build_chat_output, log_chat_output, shown_card_types
+from .analytics import _safety_cards, build_assessment_output, build_chat_output, log_chat_output, shown_card_types
 from .crisis import assess, detect_sentiment, has_risk_signal
 from .dialogues import answered_yes_to_check
 from . import research_log
+from . import reminders
 from . import admin
+from . import password_reset
 from .db import get_conn
 from .scoring import SEVERITY_LABEL_TH, score_assessment
 from .security import create_session, get_user_id_from_token, hash_password, now_iso, verify_password
@@ -79,7 +81,8 @@ def _age_band(conn, user_id):
 # =====================================================================
 
 def h_health(conn, user_id, params, body):
-    return {"ok": True, "ai_mode": ai_mode(), "chatbot_build": CHATBOT_BUILD, "hotline": "1323", "research_log": research_log.mode()}
+    return {"ok": True, "ai_mode": ai_mode(), "chatbot_build": CHATBOT_BUILD, "hotline": "1323", "research_log": research_log.mode(),
+            "reset_email": password_reset.email_enabled()}
 
 
 def h_register(conn, user_id, params, body):
@@ -137,7 +140,7 @@ def h_login(conn, user_id, params, body):
         raise ApiError(400, "กรุณากรอกอีเมลและรหัสผ่าน")
 
     user = row(conn.execute(
-        "SELECT user_id, display_name, email, password_hash, is_anonymous FROM users WHERE email = ? AND deleted_at IS NULL",
+        "SELECT user_id, display_name, email, password_hash, is_anonymous, must_change_password FROM users WHERE email = ? AND deleted_at IS NULL",
         (email,),
     ).fetchone())
 
@@ -148,56 +151,49 @@ def h_login(conn, user_id, params, body):
     conn.commit()
     return {
         "token": token,
-        "user": {"user_id": user["user_id"], "display_name": user["display_name"], "email": user["email"], "is_anonymous": bool(user["is_anonymous"])},
+        "user": {"user_id": user["user_id"], "display_name": user["display_name"], "email": user["email"], "is_anonymous": bool(user["is_anonymous"]),
+                 "must_change_password": bool(user["must_change_password"])},
     }
 
 
-# โหมดไม่ระบุตัวตน: สร้างบัญชีชั่วคราวทันทีโดยไม่ต้องกรอกอีเมล/รหัสผ่าน/ชื่อจริงเลย
-# ยังคงบันทึกประวัติการทำแบบประเมินและแชทได้ตามปกติ (ผูกกับ user_id ที่สุ่มสร้างให้)
-# แต่ถ้าเคลียร์ข้อมูลเบราว์เซอร์หรือเปลี่ยนเครื่อง จะไม่สามารถกลับเข้าบัญชีเดิมได้ เพราะไม่มี
-# อีเมล/รหัสผ่านให้ล็อกอินซ้ำ — อีเมลที่เก็บในฐานข้อมูลเป็นค่า placeholder ภายใน ไม่แสดงให้ผู้ใช้เห็น
-def h_anonymous_login(conn, user_id, params, body):
-    nickname = (body.get("display_name") or "").strip() or "ผู้ใช้นิรนาม"
-    new_user_id = uuid.uuid4().hex
-    ts = now_iso()
-    placeholder_email = f"anon-{new_user_id}@anonymous.local"
-    random_password_hash = hash_password(uuid.uuid4().hex)  # ไม่มีใครรู้รหัสผ่านนี้ ใช้ล็อกอินซ้ำไม่ได้ตั้งใจ
+# ---------------------------------------------------------------------
+# v37 ลืมรหัสผ่าน / ตั้งรหัสใหม่ / เปลี่ยนรหัส (ดู backend/password_reset.py)
+# ---------------------------------------------------------------------
+def _reset_call(fn, *args):
+    try:
+        return fn(*args)
+    except password_reset.ResetError as err:
+        raise ApiError(err.status, err.message)
 
-    conn.execute(
-        """
-        INSERT INTO users (user_id, display_name, email, password_hash, gender, is_anonymous, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 'prefer_not_to_say', 1, ?, ?)
-        """,
-        (new_user_id, nickname, placeholder_email, random_password_hash, ts, ts),
-    )
-    conn.execute(
-        "INSERT INTO notification_preferences (user_id, updated_at) VALUES (?, ?)",
-        (new_user_id, ts),
-    )
-    conn.execute(
-        """
-        INSERT INTO consent_logs (user_id, consent_type, is_granted, consent_version, created_at)
-        VALUES (?, 'anonymous_access', 1, 'v1', ?)
-        """,
-        (new_user_id, ts),
-    )
-    _apply_research_consent(conn, new_user_id, body)
-    conn.commit()
 
-    token = create_session(conn, new_user_id)
+def h_forgot(conn, user_id, params, body):
+    return password_reset.request_reset(conn, body.get("email"))
+
+
+def h_reset(conn, user_id, params, body):
+    return _reset_call(password_reset.complete_reset, conn, body.get("token") or "", body.get("password") or "")
+
+
+def h_change_password(conn, user_id, params, body):
+    _reset_call(password_reset.change_password, conn, user_id, body.get("current_password") or "", body.get("new_password") or "")
+    token = create_session(conn, user_id)  # เครื่องอื่นถูกออกจากระบบหมด เครื่องนี้ได้ token ใหม่
     conn.commit()
-    user = row(conn.execute(
-        "SELECT user_id, display_name, is_anonymous, research_consent FROM users WHERE user_id = ?", (new_user_id,)
-    ).fetchone())
-    user["is_anonymous"] = bool(user["is_anonymous"])
-    return {"token": token, "user": user}
+    return {"ok": True, "token": token, "message": "เปลี่ยนรหัสผ่านแล้ว"}
+
+
+def h_admin_reset_password(conn, user_id, params, body):
+    return _reset_call(password_reset.admin_reset, conn, body.get("email") or "")
+
+
+# v30 เอาโหมดเข้าใช้งานแบบไม่ระบุตัวตนออก (ผู้พัฒนาขอ) ทุกคนต้องสมัครด้วยอีเมล
+# บัญชีไม่ระบุตัวตนเก่าที่ยังล็อกอินค้างอยู่ใช้ต่อได้ แต่สร้างใหม่ไม่ได้แล้ว
 
 
 def h_get_me(conn, user_id, params, body):
     user = row(conn.execute(
         """
         SELECT user_id, display_name, email, birth_date, gender, is_anonymous,
-               emergency_contact_name, emergency_contact_phone, created_at, research_consent, age_band
+               emergency_contact_name, emergency_contact_phone, created_at, research_consent, age_band, must_change_password
         FROM users WHERE user_id = ? AND deleted_at IS NULL
         """,
         (user_id,),
@@ -205,6 +201,7 @@ def h_get_me(conn, user_id, params, body):
     if not user:
         raise ApiError(404, "ไม่พบผู้ใช้")
     user["is_anonymous"] = bool(user["is_anonymous"])
+    user["must_change_password"] = bool(user["must_change_password"])
     return user
 
 
@@ -284,6 +281,7 @@ def h_submit_assessment(conn, user_id, params, body):
         """,
         (completed, total_score, severity_level, int(self_harm_risk_flag), assessment_id),
     )
+    reminders.mark_done(conn, user_id, "assessment")  # v31 ทำแล้ว -> แจ้งเตือน 9Q ที่ค้างถือว่าอ่านแล้ว
     conn.commit()
 
     analysis = analyze_assessment(enriched_answers, total_score, severity_level, self_harm_risk_flag)
@@ -549,13 +547,15 @@ def h_send_message(conn, user_id, params, body):
             "crisis_source": a.get("crisis_source"), "reply_kind": crisis.get("reply_kind"), "age_group": a.get("age_group"),
             "age_band": _age_band(conn, user_id), "cards": [c["type"] + ":" + str(c.get("contact_number") or "") for c in output["user_response"]["action_cards"]],
             "model_name": reply.get("model_name"), "chatbot_build": CHATBOT_BUILD, "created_at": now_iso(),
+            # v39 ตอบจากทางไหน (rule / rag_select / fallback) ใช้เอกสารไหนในคลัง และ LLM ใช้เวลาเท่าไร
+            "route": reply.get("route"), "rag_refs": reply.get("rag_refs"), "llm_ms": reply.get("llm_ms"),
         })
     t_end = time.perf_counter()
     # v17 จับเวลาแต่ละขั้น ถ้ารู้สึกว่าช้า ดูบรรทัดนี้ใน terminal ว่าช้าที่ขั้นไหน
     print(f"⏱️ ใช้เวลา {(t_end - t_start) * 1000:.0f} ms (ตรวจวิกฤต {(t_assess - t_start) * 1000:.0f} | "
           f"เตรียมคำตอบ{'+Gemini' if reply.get('model_name', '').endswith('gemini') or gemini_check else ''} "
           f"{(t_reply - t_assess) * 1000:.0f} | บันทึก {(t_end - t_reply) * 1000:.0f})")
-    print(f"💬 ตอบ {len(ai_messages)} กล่อง รูปแบบ={reply.get('layout', '-')} ({reply['model_name']}) "
+    print(f"💬 ตอบ {len(ai_messages)} กล่อง รูปแบบ={reply.get('layout', '-')} ({reply['model_name']}, ทาง={reply.get('route', 'rule')}) "
           f"| intent={a['detected_intent']} crisis={a['crisis_level']} ปุ่ม={[c['type'] for c in output['user_response']['action_cards']]}")
 
     return {
@@ -565,7 +565,15 @@ def h_send_message(conn, user_id, params, body):
         "ai_messages": ai_messages,
         "analytics": output["analytics"],
         "user_response": output["user_response"],
+        "topic_title": _topic_title(a["detected_topic"]),  # v38 ใช้สรุปเรื่องที่คุยในหน้าผลครั้งแรก
     }
+
+
+def _topic_title(topic):
+    """ชื่อหัวข้อภาษาไทย (ไม่รู้จักหัวข้อ -> None ไม่โชว์ชื่อภาษาอังกฤษให้ผู้ใช้เห็น)"""
+    from .scenarios import title_for
+    t = title_for(topic) if topic else None
+    return t if t and t != topic and not t.startswith("เรื่องทั่วไป") else None
 
 
 # ระดับความพึงพอใจแบ่งเป็น 5 ช่วงคะแนน (จากทั้งหมด 0-10) ไม่ใช่ตัวเลขเป๊ะๆ ทีละแต้ม
@@ -600,10 +608,26 @@ def h_submit_satisfaction(conn, user_id, params, body):
 
 
 def h_list_notifications(conn, user_id, params, body):
+    # v31 สร้างแจ้งเตือนที่ถึงเวลาแล้วตอนเปิดแอปด้วย (Render ฟรีหลับ ตัวจัดตารางอาจไม่ได้วิ่ง)
+    reminders.generate_for_user(conn, user_id)
     return rows(conn.execute(
-        "SELECT notification_id, type, title, body, scheduled_at, sent_at, status FROM notifications WHERE user_id = ? ORDER BY scheduled_at DESC LIMIT 50",
-        (user_id,),
+        "SELECT notification_id, type, title, body, scheduled_at, sent_at, status FROM notifications "
+        "WHERE user_id = ? AND status != 'skipped' AND scheduled_at <= ? ORDER BY scheduled_at DESC LIMIT 50",
+        (user_id, now_iso()),
     ).fetchall())
+
+
+# v31 ปฏิทินแจ้งเตือน
+def h_list_reminders(conn, user_id, params, body):
+    return {"schedules": reminders.list_schedules(conn, user_id), "timezone": "Asia/Bangkok"}
+
+
+def h_update_reminder(conn, user_id, params, body):
+    try:
+        reminders.update_schedule(conn, user_id, params["kind"], body)
+    except reminders.ReminderError as err:
+        raise ApiError(400, str(err)) from None
+    return {"schedules": reminders.list_schedules(conn, user_id), "timezone": "Asia/Bangkok"}
 
 
 def h_mark_read(conn, user_id, params, body):
@@ -661,6 +685,100 @@ def h_set_research_consent(conn, user_id, params, body):
     return out
 
 
+def h_export_assessments(conn, user_id, params, body):
+    """v30 ประวัติแบบประเมินทั้งหมดพร้อมคำตอบรายข้อ (เก่าไปใหม่) ให้หน้าเว็บสร้างไฟล์ CSV"""
+    items = rows(conn.execute(
+        "SELECT assessment_id, total_score, severity_level, self_harm_risk_flag, completed_at FROM assessments "
+        "WHERE user_id = ? AND status = 'completed' ORDER BY completed_at ASC",
+        (user_id,),
+    ).fetchall())
+    for it in items:
+        ans = conn.execute(
+            "SELECT q.question_no, o.option_value FROM assessment_answers aa "
+            "JOIN phq9_questions q ON q.question_id = aa.question_id JOIN phq9_options o ON o.option_id = aa.option_id "
+            "WHERE aa.assessment_id = ?",
+            (it["assessment_id"],),
+        ).fetchall()
+        it["answers"] = {str(r["question_no"]): r["option_value"] for r in ans}
+        it["severity_label"] = SEVERITY_LABEL_TH.get(it["severity_level"])
+    return items
+
+
+# ---------------------------------------------------------------------
+# v30 สมุดบันทึกความรู้สึก: เขียนระบายเอง บอทไม่ตอบ แต่ตรวจวิกฤตทุกครั้ง
+# ---------------------------------------------------------------------
+MOODS = {1: "แย่มาก", 2: "ไม่ค่อยดี", 3: "เฉยๆ", 4: "ดี", 5: "ดีมาก"}
+JOURNAL_MAX_CHARS = 3000
+
+
+def h_list_journal(conn, user_id, params, body):
+    return rows(conn.execute(
+        "SELECT entry_id, mood, content, crisis_level, created_at FROM journal_entries "
+        "WHERE user_id = ? ORDER BY created_at DESC LIMIT 100",
+        (user_id,),
+    ).fetchall())
+
+
+def h_create_journal(conn, user_id, params, body):
+    try:
+        mood = int(body.get("mood"))
+    except (TypeError, ValueError):
+        mood = 0
+    if mood not in MOODS:
+        raise ApiError(400, "กรุณาเลือกอารมณ์ของวันนี้")
+    content = (body.get("content") or "").strip()
+    if len(content) > JOURNAL_MAX_CHARS:
+        raise ApiError(400, f"เขียนได้ไม่เกิน {JOURNAL_MAX_CHARS} ตัวอักษรต่อครั้ง")
+
+    # ตรวจวิกฤตแบบเดียวกับแชท (keyword + NLP + ถูกทำร้าย) ถ้ามีสัญญาณเสี่ยงและเปิด Gemini ไว้ ให้ Gemini ช่วยดูซ้ำ
+    crisis = {"level": "NONE", "source": None, "reply_kind": None, "abuse": None}
+    if content:
+        second = None
+        if gemini_crisis_enabled() and has_risk_signal(content):
+            second = classify_crisis_with_gemini
+        crisis = assess(content, [], age_group=_age_group(conn, user_id), allow_check_in=False, second_opinion=second)
+    flagged = crisis["reply_kind"] is not None
+
+    entry_id = uuid.uuid4().hex
+    ts = now_iso()
+    conn.execute(
+        "INSERT INTO journal_entries (entry_id, user_id, mood, content, crisis_level, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (entry_id, user_id, mood, content, crisis["level"], ts),
+    )
+    if crisis["reply_kind"] in ("crisis", "abuse"):
+        conn.execute(
+            "INSERT INTO emergency_referrals (referral_id, user_id, source_type, source_id, trigger_reason, created_at) "
+            "VALUES (?, ?, 'journal', ?, ?, ?)",
+            (uuid.uuid4().hex, user_id, entry_id,
+             "บันทึกความรู้สึกเล่าว่าถูกทำร้าย/ไม่ปลอดภัย" if crisis["reply_kind"] == "abuse"
+             else "บันทึกความรู้สึกมีสัญญาณความเสี่ยงทำร้ายตนเอง", ts),
+        )
+    reminders.mark_done(conn, user_id, "journal")  # v31
+    conn.commit()
+
+    if _research_ok(conn, user_id):
+        research_log.log("research_journal", {
+            "participant": research_log.pid(user_id), "entry_ref": research_log.pid(entry_id), "mood": mood,
+            "text": research_log.clean(content), "text_length": len(content), "crisis_level": crisis["level"],
+            "crisis_source": crisis.get("source"), "reply_kind": crisis.get("reply_kind"),
+            "age_band": _age_band(conn, user_id), "created_at": ts,
+        })
+
+    return {
+        "entry": {"entry_id": entry_id, "mood": mood, "content": content, "crisis_level": crisis["level"], "created_at": ts},
+        "show_hotline_banner": flagged,
+        "action_cards": _safety_cards(crisis) if flagged else [],
+    }
+
+
+def h_delete_journal(conn, user_id, params, body):
+    cur = conn.execute("DELETE FROM journal_entries WHERE entry_id = ? AND user_id = ?", (params["id"], user_id))
+    conn.commit()
+    if cur.rowcount == 0:
+        raise ApiError(404, "ไม่พบบันทึกนี้")
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------------
 # v21 หน้าผู้ดูแล (/admin) — ดู backend/admin.py
 # ---------------------------------------------------------------------
@@ -696,16 +814,20 @@ ROUTES = [
     ("GET", r"^/api/health$", h_health, False, 200),
     ("POST", r"^/api/admin/login$", h_admin_login, False, 200),
     ("GET", r"^/api/admin/summary$", h_admin_summary, "admin", 200),
-    ("GET", r"^/api/admin/rows/(?P<table>research_chat|research_assessment|research_rating)$", h_admin_rows, "admin", 200),
+    ("GET", r"^/api/admin/rows/(?P<table>research_chat|research_assessment|research_rating|research_journal)$", h_admin_rows, "admin", 200),
     ("PATCH", r"^/api/admin/chat/(?P<id>\d+)$", h_admin_label, "admin", 200),
     ("POST", r"^/api/auth/register$", h_register, False, 201),
     ("POST", r"^/api/auth/login$", h_login, False, 200),
-    ("POST", r"^/api/auth/anonymous$", h_anonymous_login, False, 201),
+    ("POST", r"^/api/auth/forgot$", h_forgot, False, 200),
+    ("POST", r"^/api/auth/reset$", h_reset, False, 200),
+    ("POST", r"^/api/auth/change-password$", h_change_password, True, 200),
+    ("POST", r"^/api/admin/reset-password$", h_admin_reset_password, "admin", 200),
     ("GET", r"^/api/users/me$", h_get_me, True, 200),
     ("PATCH", r"^/api/users/me$", h_update_me, True, 200),
     ("GET", r"^/api/research/consent$", h_get_research_consent, True, 200),
     ("PUT", r"^/api/research/consent$", h_set_research_consent, True, 200),
     ("GET", r"^/api/assessments/questions$", h_questions, True, 200),
+    ("GET", r"^/api/assessments/export$", h_export_assessments, True, 200),
     ("POST", r"^/api/assessments$", h_submit_assessment, True, 201),
     ("GET", r"^/api/assessments$", h_list_assessments, True, 200),
     ("GET", r"^/api/assessments/(?P<id>[^/]+)$", h_get_assessment, True, 200),
@@ -714,6 +836,11 @@ ROUTES = [
     ("GET", r"^/api/chat/conversations/(?P<id>[^/]+)/messages$", h_list_messages, True, 200),
     ("POST", r"^/api/chat/conversations/(?P<id>[^/]+)/messages$", h_send_message, True, 201),
     ("POST", r"^/api/chat/conversations/(?P<id>[^/]+)/satisfaction$", h_submit_satisfaction, True, 201),
+    ("GET", r"^/api/reminders$", h_list_reminders, True, 200),
+    ("PUT", r"^/api/reminders/(?P<kind>assessment|journal)$", h_update_reminder, True, 200),
+    ("GET", r"^/api/journal$", h_list_journal, True, 200),
+    ("POST", r"^/api/journal$", h_create_journal, True, 201),
+    ("DELETE", r"^/api/journal/(?P<id>[^/]+)$", h_delete_journal, True, 200),
     ("GET", r"^/api/notifications$", h_list_notifications, True, 200),
     ("PATCH", r"^/api/notifications/(?P<id>[^/]+)/read$", h_mark_read, True, 200),
     ("GET", r"^/api/notifications/preferences$", h_get_preferences, True, 200),
@@ -844,6 +971,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         self._dispatch("PUT")
+
+    def do_DELETE(self):
+        self._dispatch("DELETE")
 
 
 def run_server(port: int = 4000):
