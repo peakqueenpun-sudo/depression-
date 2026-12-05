@@ -33,7 +33,7 @@ function renderLogin(msg) {
   root.innerHTML = `
     <div class="app-shell" style="padding-top:3rem;max-width:440px">
       <div class="card">
-        <h1>ผู้ดูแลใจดี</h1>
+        <h1>ผู้ดูแล PSYNEST</h1>
         <p class="subtitle">หน้านี้แสดงข้อความของผู้ใช้ที่ยินยอมให้เก็บข้อมูล ใช้เฉพาะผู้พัฒนาโครงงานและครูที่ปรึกษา</p>
         <form id="login">
           <div class="field"><label for="pw">รหัสผู้ดูแล</label><input type="password" id="pw" autocomplete="current-password" required /></div>
@@ -47,17 +47,20 @@ function renderLogin(msg) {
     try {
       const d = await api("POST", "/login", { password: root.querySelector("#pw").value });
       A.token = d.token; sessionSet("admin_token", d.token);
-      await loadAll(); renderMain();
-    } catch (err) { renderLogin(err.message); }
+    } catch (err) { renderLogin(err.message); return; }
+    // v37 ถ้าโหลดข้อมูลวิจัยไม่ได้ (เช่น ตั้งค่า Supabase ผิด) ยังใช้เครื่องมือรีเซ็ตรหัสผ่านได้
+    try { await loadAll(); renderMain(); } catch (err) { if (A.token) renderResetOnly(err.message); else renderLogin(err.message); }
   });
 }
 
 // ---------------------------------------------------------------- data
 async function loadAll() {
-  const [summary, chat, assess, rating] = await Promise.all([
+  // v30 research_journal อาจยังไม่ได้สร้างใน Supabase -> ถ้าโหลดไม่ได้ให้เป็นรายการว่าง หน้าอื่นยังใช้ได้
+  const [summary, chat, assess, rating, journal] = await Promise.all([
     api("GET", "/summary"), api("GET", "/rows/research_chat"), api("GET", "/rows/research_assessment"), api("GET", "/rows/research_rating"),
+    api("GET", "/rows/research_journal").catch(() => []),
   ]);
-  Object.assign(A.data, { summary, research_chat: chat, research_assessment: assess, research_rating: rating });
+  Object.assign(A.data, { summary, research_chat: chat, research_assessment: assess, research_rating: rating, research_journal: journal });
 }
 
 function toCsv(rows) {
@@ -76,11 +79,12 @@ function download(name, rows) {
 function renderMain() {
   const s = A.data.summary;
   const tabs = [["overview", "ภาพรวม"], ["messages", `ข้อความ (${A.data.research_chat.length})`], ["conversations", "บทสนทนา"],
-                ["assessments", `แบบประเมิน (${A.data.research_assessment.length})`], ["ratings", `ความพึงพอใจ (${A.data.research_rating.length})`]];
+                ["assessments", `แบบประเมิน (${A.data.research_assessment.length})`], ["ratings", `ความพึงพอใจ (${A.data.research_rating.length})`],
+                ["journal", `บันทึกความรู้สึก (${A.data.research_journal.length})`], ["password", "🔑 รีเซ็ตรหัสผ่าน"]];
   root.innerHTML = `
     <div class="admin-shell">
       <div class="admin-top">
-        <h1>ผู้ดูแลใจดี <span class="storage-chip ${s.storage === "supabase" ? "" : "local"}">${s.storage === "supabase" ? "Supabase" : "ไฟล์ในเซิร์ฟเวอร์ (ทดสอบ)"}</span></h1>
+        <h1>ผู้ดูแล PSYNEST <span class="storage-chip ${s.storage === "supabase" ? "" : "local"}">${s.storage === "supabase" ? "Supabase" : "ไฟล์ในเซิร์ฟเวอร์ (ทดสอบ)"}</span></h1>
         <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center">
           <label class="muted">ฉันคือ <select id="rater"><option value="1">ผู้ตรวจ 1</option><option value="2">ผู้ตรวจ 2</option></select></label>
           <button class="small-btn ghost" id="refresh" type="button">โหลดใหม่</button>
@@ -100,7 +104,47 @@ function renderMain() {
 }
 function renderTab() {
   const el = root.querySelector("#tab");
-  ({ overview: tabOverview, messages: tabMessages, conversations: tabConversations, assessments: tabAssessments, ratings: tabRatings })[A.tab](el);
+  ({ overview: tabOverview, messages: tabMessages, conversations: tabConversations, assessments: tabAssessments, ratings: tabRatings, journal: tabJournal, password: tabPassword })[A.tab](el);
+}
+
+// ---------------------------------------------------------------- v37 รีเซ็ตรหัสผ่านให้ผู้ใช้
+function tabPassword(el) {
+  el.innerHTML = `
+    <div class="card" style="max-width:560px">
+      <h2>รีเซ็ตรหัสผ่านให้ผู้ใช้ที่ลืมรหัส</h2>
+      <p class="muted" style="margin-top:0">ใส่อีเมลที่ผู้ใช้ใช้สมัคร ระบบจะสร้างรหัสชั่วคราวให้ 1 ชุด ส่งให้ผู้ใช้ตัวต่อตัว (ไม่โพสต์ในกลุ่ม) ผู้ใช้จะต้องตั้งรหัสใหม่ทันทีที่เข้าสู่ระบบ และเครื่องที่ล็อกอินค้างไว้จะถูกออกจากระบบ</p>
+      <form id="rp-form">
+        <div class="field"><label for="rp-email">อีเมลของผู้ใช้</label><input id="rp-email" type="email" required autocomplete="off" /></div>
+        <p class="error-text" id="rp-err" hidden></p>
+        <button class="btn" type="submit">สร้างรหัสชั่วคราว</button>
+      </form>
+      <div id="rp-out" hidden style="margin-top:1rem"></div>
+    </div>`;
+  el.querySelector("#rp-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = el.querySelector("#rp-err"), out = el.querySelector("#rp-out"), btn = e.target.querySelector("button");
+    err.hidden = true; out.hidden = true; btn.disabled = true;
+    try {
+      const d = await api("POST", "/reset-password", { email: el.querySelector("#rp-email").value });
+      out.innerHTML = `<p style="margin:0 0 0.4rem">รหัสชั่วคราว (แสดงครั้งเดียว):</p>
+        <p style="font-size:1.4rem;font-weight:700;letter-spacing:0.08em;margin:0 0 0.5rem;font-family:ui-monospace,monospace;user-select:all"></p>
+        <p class="muted" style="margin:0"></p>`;
+      out.children[1].textContent = d.temp_password; out.children[2].textContent = d.message;
+      out.hidden = false; e.target.reset();
+    } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+    finally { btn.disabled = false; }
+  });
+}
+function renderResetOnly(msg) {
+  root.innerHTML = `
+    <div class="admin-shell">
+      <div class="admin-top"><h1>ผู้ดูแล PSYNEST</h1><button class="small-btn ghost" id="logout" type="button">ออกจากระบบ</button></div>
+      <div class="notice"></div>
+      <div id="tab"></div>
+    </div>`;
+  root.querySelector(".notice").textContent = "โหลดข้อมูลวิจัยไม่สำเร็จ (" + msg + ") ตรวจการตั้งค่า Supabase ใน Render ระหว่างนี้ยังรีเซ็ตรหัสผ่านให้ผู้ใช้ได้";
+  root.querySelector("#logout").addEventListener("click", logout);
+  tabPassword(root.querySelector("#tab"));
 }
 
 // ---------------------------------------------------------------- overview
@@ -115,7 +159,7 @@ function tabOverview(el) {
   const pct = (x) => (x === null || x === undefined ? "-" : Math.round(x * 100) + "%");
   el.innerHTML = `
     <div class="tiles">
-      ${[["ข้อความ", c.messages], ["ผู้เข้าร่วม", c.participants], ["บทสนทนา", c.conversations], ["ข้อความต่อบทสนทนา", c.avg_turns], ["แบบประเมิน", c.assessments], ["ให้คะแนน", c.ratings]]
+      ${[["ข้อความ", c.messages], ["ผู้เข้าร่วม", c.participants], ["บทสนทนา", c.conversations], ["ข้อความต่อบทสนทนา", c.avg_turns], ["แบบประเมิน", c.assessments], ["ให้คะแนน", c.ratings], ["บันทึกความรู้สึก", c.journals ?? 0]]
         .map(([l, n]) => `<div class="tile"><div class="n">${n}</div><div class="l">${l}</div></div>`).join("")}
     </div>
     <div class="grid2">
@@ -124,6 +168,7 @@ function tabOverview(el) {
       <div class="card"><h2>ประเภทการตอบ (intent)</h2>${bars(s.intent)}</div>
       <div class="card"><h2>ผลแบบประเมิน 9Q</h2>${bars(s.severity)}</div>
       <div class="card"><h2>ความพึงพอใจ (0-10)</h2>${bars(s.rating)}</div>
+      <div class="card"><h2>อารมณ์ในบันทึก (1 แย่มาก - 5 ดีมาก)</h2>${bars(Object.fromEntries(Object.entries(s.journal_mood || {}).map(([k, n]) => [`${k} ${MOOD_LABEL[k] || ""}`, n])))}</div>
       <div class="card"><h2>ช่วงอายุ (ข้อความ)</h2>${bars(s.age_band)}</div>
       <div class="card">
         <h2>การติดป้ายของผู้ตรวจ</h2>
@@ -236,8 +281,18 @@ function tabRatings(el) {
   simpleTable(el, A.data.research_rating, [["created_at", "เวลา", fmtTime], ["participant", "ผู้เข้าร่วม"], ["conversation", "บทสนทนา"], ["bucket", "คะแนน (0-10)"]], "jaidee_ratings.csv");
 }
 
+// v30 บันทึกความรู้สึก (ข้อความลบข้อมูลส่วนตัวแล้ว)
+const MOOD_LABEL = { 1: "แย่มาก", 2: "ไม่ค่อยดี", 3: "เฉยๆ", 4: "ดี", 5: "ดีมาก" };
+function tabJournal(el) {
+  simpleTable(el, A.data.research_journal, [
+    ["created_at", "เวลา", fmtTime], ["participant", "ผู้เข้าร่วม"], ["mood", "อารมณ์", (v) => esc(`${v} ${MOOD_LABEL[v] || ""}`)],
+    ["crisis_level", "วิกฤต", (v) => (v && v !== "NONE" ? `<span class="pill crisis">${esc(v)}</span>` : esc(v ?? "-"))],
+    ["text", "ข้อความ"], ["text_length", "ความยาว"], ["age_band", "อายุ"],
+  ], "jaidee_journal.csv");
+}
+
 // ---------------------------------------------------------------- start
 (async () => {
   if (!A.token) return renderLogin();
-  try { await loadAll(); renderMain(); } catch (err) { renderLogin(err.message); }
+  try { await loadAll(); renderMain(); } catch (err) { if (A.token) renderResetOnly(err.message); else renderLogin(err.message); }
 })();

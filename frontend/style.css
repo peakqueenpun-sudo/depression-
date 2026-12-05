@@ -13,6 +13,9 @@
   --shadow: 0 1px 2px rgba(28, 38, 36, 0.06), 0 8px 24px -12px rgba(28, 38, 36, 0.18);
 }
 
+/* v36 ธีม PSYNEST (จากสตูดิโอธีม): ตัวอักษรพื้นฐาน 15px ฟอนต์ Anuphan หัวข้อหนา 500 เนื้อหากว้างขึ้น */
+html { font-size: 15px; }
+
 * { box-sizing: border-box; }
 /* v28 ให้ attribute hidden ซ่อนได้จริงเสมอ (เดิม .field-checkbox { display:flex } ทับ hidden ทำให้ช่องผู้ปกครองโผล่ตลอด) */
 [hidden] { display: none !important; }
@@ -21,7 +24,7 @@ body {
   margin: 0;
   background: var(--paper);
   color: var(--ink);
-  font-family: "Segoe UI", "Sarabun", system-ui, sans-serif;
+  font-family: "Anuphan", "Sarabun", "Segoe UI", system-ui, sans-serif;
   line-height: 1.65;
 }
 
@@ -39,7 +42,7 @@ a { color: var(--accent); }
   flex-wrap: wrap;
   gap: 0.5rem;
 }
-.navbar .brand { font-weight: 700; font-size: 1.1rem; color: var(--accent); text-decoration: none; }
+.navbar .brand { font-weight: 500; font-size: 1.1rem; color: var(--accent); text-decoration: none; }
 .badge-anonymous { background: var(--surface-2); color: var(--ink-soft); font-weight: 600; cursor: help; }
 .navbar nav { display: flex; gap: 0.3rem; flex-wrap: wrap; }
 .navbar nav a, .navbar nav button {
@@ -51,8 +54,8 @@ a { color: var(--accent); }
 
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 1.5rem 1.6rem; box-shadow: var(--shadow); margin-bottom: 1.5rem; }
 
-h1 { font-size: 1.6rem; margin: 0 0 0.5rem; }
-h2 { font-size: 1.2rem; margin: 0 0 0.75rem; }
+h1 { font-size: 1.6rem; margin: 0 0 0.5rem; font-weight: 500; }
+h2 { font-size: 1.2rem; margin: 0 0 0.75rem; font-weight: 500; }
 p.subtitle { color: var(--ink-soft); margin: 0 0 1.5rem; }
 
 .field { margin-bottom: 1rem; }
@@ -190,7 +193,7 @@ pre.recommendation { white-space: pre-wrap; font-family: inherit; font-size: 0.9
 /* v27 ปรับให้ใหญ่ขึ้นบนจอกว้าง (แท็บเล็ต/คอมพิวเตอร์) โดยมือถือยังคงขนาดเดิม */
 @media (min-width: 640px) {
   body { font-size: 1.05rem; }
-  .app-shell { max-width: 880px; }
+  .app-shell { max-width: 940px; }
   h1 { font-size: 2rem; }
   h2 { font-size: 1.35rem; }
   .card { padding: 2rem 2.3rem; border-radius: 18px; }
@@ -204,7 +207,7 @@ pre.recommendation { white-space: pre-wrap; font-family: inherit; font-size: 0.9
 }
 
 @media (min-width: 1024px) {
-  .app-shell { max-width: 980px; }
+  .app-shell { max-width: 1040px; }
   .chat-window { max-height: 72vh; }
   .msg { max-width: 62%; }
 }
@@ -216,3 +219,143 @@ pre.recommendation { white-space: pre-wrap; font-family: inherit; font-size: 0.9
 .consent-age legend { font-weight: 600; margin-bottom: 0.4rem; }
 .consent-age .radio { display: flex; align-items: center; gap: 0.5rem; margin: 0.3rem 0; font-weight: 400; }
 .consent-age .radio input { width: auto; }
+
+/* ---------- v30 หน้าหลัก: วันนี้ทำอะไรต่อดี ---------- */
+.next-steps { display: grid; gap: 0.6rem; }
+.next-step { display: flex; gap: 0.8rem; align-items: center; flex-wrap: wrap; padding: 0.8rem 0.9rem; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.next-step.primary { border-color: var(--accent); background: var(--accent-soft); }
+.ns-icon { font-size: 1.5rem; line-height: 1; flex: none; }
+.ns-body { flex: 1 1 220px; min-width: 0; }
+.ns-body strong { display: block; font-size: 0.98rem; }
+.ns-body p { margin: 0.1rem 0 0; color: var(--ink-soft); font-size: 0.86rem; }
+.next-step .btn { flex: none; margin-left: auto; }
+
+/* ---------- v30 ประวัติ: กราฟคะแนน ---------- */
+.card-head { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+.card-head h2 { margin: 0; }
+.score-chart { width: 100%; max-width: 640px; height: auto; display: block; margin: 0.6rem auto 0; }
+.score-chart .band-none { fill: #e6f1ec; }
+.score-chart .band-mild { fill: #f4f1dd; }
+.score-chart .band-moderate { fill: #f7e8d8; }
+.score-chart .band-severe { fill: #f5e0da; }
+.score-chart .band-label { fill: var(--ink-soft); font-size: 11px; opacity: 0.85; }
+.score-chart .axis { fill: var(--ink-soft); font-size: 12px; }
+.score-chart .grid { stroke: var(--line); stroke-width: 1; }
+.score-chart .score-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.score-chart .score-dot { fill: var(--surface); stroke: var(--accent); stroke-width: 2; }
+.score-chart .score-dot.risk { fill: var(--danger); stroke: var(--danger); }
+.chart-note { color: var(--ink-soft); font-size: 0.86rem; margin: 0.4rem 0 0; }
+
+/* ---------- v30 บันทึกความรู้สึก ---------- */
+.mood-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.4rem; }
+.mood-pill { display: flex; flex-direction: column; align-items: center; gap: 0.15rem; padding: 0.55rem 0.2rem; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font-family: inherit; font-size: 0.78rem; cursor: pointer; }
+.mood-pill:hover { border-color: var(--accent); }
+.mood-pill.selected { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.mood-emoji { font-size: 1.6rem; line-height: 1.2; }
+.journal-item .mood-emoji { font-size: 1.1rem; }
+textarea { width: 100%; font-family: inherit; font-size: 1rem; padding: 0.7rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); resize: vertical; }
+.char-count { text-align: right; color: var(--ink-soft); font-size: 0.78rem; }
+.mood-strip { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; }
+.mood-strip > span { display: flex; flex-direction: column; align-items: center; color: var(--ink-soft); font-size: 0.74rem; }
+.journal-item { padding: 0.75rem 0; border-top: 1px solid var(--line); }
+.journal-item:first-of-type { border-top: none; }
+.journal-meta { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; color: var(--ink-soft); font-size: 0.86rem; }
+.journal-text { margin: 0.35rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---------- v30 ทัวร์แนะนำ ---------- */
+.tour-overlay { position: fixed; inset: 0; z-index: 1000; background: rgba(28, 38, 36, 0.55); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+.tour-card { width: 100%; max-width: 420px; background: var(--surface); border-radius: 18px; padding: 1.5rem 1.3rem 1.1rem; box-shadow: var(--shadow); text-align: center; }
+.tour-icon { font-size: 2.6rem; line-height: 1; }
+.tour-card h2 { margin: 0.6rem 0 0.4rem; }
+.tour-text { color: var(--ink-soft); white-space: pre-line; margin: 0 0 1rem; }
+.tour-dots { display: flex; justify-content: center; gap: 0.35rem; margin-bottom: 1rem; }
+.tour-dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+.tour-dots span.on { background: var(--accent); width: 20px; border-radius: 4px; }
+.tour-actions { display: flex; align-items: center; gap: 0.5rem; }
+
+/* ---------- v31 แจ้งเตือนบนหน้าหลัก ---------- */
+.reminder-notice { display: flex; justify-content: space-between; align-items: center; gap: 0.8rem; flex-wrap: wrap; }
+.reminder-notice small { color: var(--ink-soft); }
+.notice-actions { display: flex; align-items: center; gap: 0.6rem; margin-left: auto; }
+
+/* ---------- v31 ปฏิทินและการแจ้งเตือน ---------- */
+.reminder-row { padding: 0.9rem 0; border-top: 1px solid var(--line); }
+.reminder-row:first-of-type { border-top: none; padding-top: 0.2rem; }
+.reminder-head { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; }
+.reminder-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.6rem; margin-top: 0.7rem; }
+.reminder-fields .field { margin: 0; }
+.reminder-fields input, .reminder-fields select { width: 100%; min-width: 0; }
+.reminder-next { font-size: 0.86rem; margin: 0.5rem 0 0; }
+.saved-ok { color: var(--accent); white-space: nowrap; }
+.switch { display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer; font-size: 0.88rem; color: var(--ink-soft); }
+.switch input { width: 1.2rem; height: 1.2rem; accent-color: var(--accent); margin: 0; }
+.cal-export { display: flex; flex-direction: column; gap: 0.6rem; }
+.cal-nav { padding: 0.35rem 0.9rem; font-size: 1.2rem; line-height: 1; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.cal-week { margin: 0.8rem 0 0.3rem; text-align: center; color: var(--ink-soft); font-size: 0.78rem; }
+.cal-cell { min-height: 3.4rem; border-radius: 8px; background: var(--surface-2); padding: 0.2rem 0.25rem; display: flex; flex-direction: column; align-items: center; overflow: hidden; }
+.cal-cell.empty { background: transparent; }
+.cal-cell.today { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft); }
+.cal-day { font-size: 0.78rem; color: var(--ink-soft); }
+.cal-cell.today .cal-day { color: var(--accent); font-weight: 700; }
+.cal-marks { display: flex; flex-wrap: wrap; justify-content: center; font-size: 0.9rem; line-height: 1.2; }
+.cal-mark.risk { filter: drop-shadow(0 0 2px var(--danger)); }
+.cal-rem { opacity: 0.75; font-size: 0.78rem; }
+.cal-legend { font-size: 0.8rem; margin: 0.7rem 0 0; }
+@media (max-width: 480px) {
+  .reminder-fields { grid-template-columns: 1fr 1fr; }
+  .reminder-fields .field:first-child { grid-column: 1 / -1; }
+  .cal-cell { min-height: 2.9rem; }
+  .cal-marks { font-size: 0.75rem; }
+}
+
+/* ---------- v31 ฝึกดูแลใจ ---------- */
+.exercise-grid { display: grid; gap: 0.7rem; margin-bottom: 1.4rem; }
+@media (min-width: 640px) { .exercise-grid { grid-template-columns: 1fr 1fr; } }
+.exercise-card { display: flex; gap: 0.8rem; align-items: flex-start; padding: 1rem; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); text-decoration: none; box-shadow: var(--shadow); }
+.exercise-card:hover { border-color: var(--accent); }
+.ex-icon { font-size: 1.8rem; line-height: 1; }
+.ex-body { display: flex; flex-direction: column; gap: 0.15rem; }
+.ex-body span { color: var(--ink-soft); font-size: 0.88rem; }
+.ex-body small { color: var(--accent); font-size: 0.8rem; }
+.article summary { cursor: pointer; font-weight: 600; }
+.article ul { margin: 0.7rem 0 0; padding-left: 1.2rem; }
+.article li { margin-bottom: 0.35rem; }
+.back-link { display: inline-block; margin-bottom: 0.5rem; color: var(--ink-soft); text-decoration: none; font-size: 0.9rem; }
+.exercise-player { text-align: center; }
+.ex-hint { color: var(--ink-soft); }
+.ex-phase { font-size: 1.35rem; font-weight: 700; color: var(--accent); min-height: 2rem; margin: 0.6rem 0; }
+.ex-step-icon { font-size: 3rem; line-height: 1.1; }
+.ex-progress { display: flex; justify-content: center; gap: 0.35rem; margin-bottom: 1rem; }
+.ex-progress span { width: 22px; height: 6px; border-radius: 3px; background: var(--line); }
+.ex-progress span.on { background: var(--accent); }
+.ex-actions { display: flex; justify-content: center; gap: 0.6rem; flex-wrap: wrap; margin-top: 1rem; }
+.ex-choice { display: flex; justify-content: center; gap: 0.5rem; }
+.ex-choice .mood-pill { flex: 0 1 6rem; font-size: 0.9rem; }
+.exercise-player .field { text-align: left; }
+.ex-done p { color: var(--ink-soft); }
+.breath-wrap { height: 220px; display: flex; align-items: center; justify-content: center; }
+.breath-circle { width: 200px; height: 200px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, var(--accent-soft), var(--accent)); transform: scale(0.45); transition-property: transform; transition-timing-function: ease-in-out; opacity: 0.9; }
+.breath-circle.in, .breath-circle.hold { transform: scale(1); }
+.breath-circle.out { transform: scale(0.45); }
+.card.article { padding: 0.9rem 1.2rem; margin-bottom: 0.7rem; }
+
+/* v36 ปุ่ม "ใช้งานโดยไม่ให้เก็บข้อมูล" เป็นลิงก์เล็กกลางการ์ด (ยังกดได้เสมอ) */
+.consent-decline { display: block; margin: 0.9rem auto 0; font-size: 0.88rem; }
+
+/* v37 หน้ายินยอม (บังคับยินยอม + บอกทางออก) / ลืมรหัสผ่าน / ต้อนรับก่อนทำ 9Q */
+.consent-exit { text-align: center; font-size: 0.85rem; color: var(--ink-soft); margin: 0.9rem 0 0; }
+.notice-box { background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 10px; padding: 0.85rem 1rem; color: var(--ink); font-size: 0.92rem; line-height: 1.6; margin: 0 0 1rem; }
+.welcome-9q { margin-bottom: 1.25rem; }
+.result-next { border: 2px solid var(--accent); }
+#withdraw-confirm .btn { margin: 0 0.4rem 0.4rem 0; }
+
+/* v38 ขั้นตอนครั้งแรก: แบบประเมิน -> แชทบอท -> ดูผล */
+.onboard-bar .brand { cursor: default; }
+.onboard-steps { display: flex; gap: 0.35rem; flex-wrap: wrap; font-size: 0.78rem; }
+.onboard-steps span { padding: 0.2rem 0.55rem; border-radius: 999px; background: var(--surface-2); color: var(--ink-soft); }
+.onboard-steps span.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.onboard-steps span.done { background: var(--accent-soft); color: var(--accent); }
+.onboard-chat .btn { width: 100%; }
+@media (min-width: 640px) { .onboard-chat .btn { width: auto; } }
+.first-summary { border: 2px solid var(--accent); }
