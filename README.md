@@ -80,6 +80,19 @@ Android) จะไม่ยอมให้ "ติดตั้งแอป" จ�
 - เปลี่ยนโมเดลได้ที่บรรทัด `OLLAMA_MODEL` ใน `run-ollama.bat` (เช่น `gemma4:12b` ภาษาไทยดีขึ้นแต่เกือบเต็ม VRAM)
 - ห้ามเปิดพอร์ต 11434 ของ Ollama ออกอินเทอร์เน็ต (ไม่มีรหัสผ่าน) ถ้าจะให้คนอื่นเข้า ให้เปิดแค่พอร์ต 4000 ของเว็บผ่าน tunnel
 
+## ให้คนอื่นใช้ Ollama ผ่านอินเทอร์เน็ต
+
+ต้องติดตั้ง cloudflared ก่อน (ครั้งเดียว): เปิด cmd แล้วพิมพ์ `winget install --id Cloudflare.cloudflared`
+
+**แบบที่ 1 ทั้งแอปอยู่บนคอมนี้:** ดับเบิลคลิก `run-public.bat` แล้วรอลิงก์ `https://....trycloudflare.com` ส่งลิงก์นั้นให้คนอื่น
+(ลิงก์จะเปลี่ยนทุกครั้งที่เปิดใหม่ / ปิดหน้าต่าง = เลิกแชร์)
+
+**แบบที่ 2 เว็บอยู่บน Render แต่ใช้ Ollama บนคอมนี้:** ดับเบิลคลิก `run-ollama-gate.bat`
+จะเปิด `ollama_gate.py` (ด่านตรวจรหัสลับหน้า Ollama พอร์ต 11435) แล้วสร้างลิงก์ tunnel
+นำค่าที่หน้าต่างแสดง (LLM_PROVIDER, OLLAMA_MODEL, OLLAMA_KEY, OLLAMA_URL) ไปใส่ใน Render → Environment แล้ว deploy ใหม่
+รหัสลับเก็บใน `ollama_gate_key.txt` (อยู่ใน .gitignore ห้ามอัปขึ้น GitHub) ด่านอนุญาตเฉพาะ /api/chat /api/embed /api/tags
+และเฉพาะโมเดลที่ตั้งใน GATE_MODELS จำกัด 60 ครั้ง/นาที — คอมปิดเมื่อไหร่ แชทบน Render จะตอบด้วยระบบกฎแทน
+
 ## (ไม่บังคับ) ใช้ Claude (Anthropic) แทน Gemini
 
 1. สมัครที่ https://platform.claude.com แล้วเติมเครดิต (Claude API ไม่มี free tier แบบ Gemini) จากนั้นสร้าง API key
