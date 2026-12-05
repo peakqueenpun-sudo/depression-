@@ -192,9 +192,14 @@ OPTIONS.update({  # v25 จากชุดบทสนทนาของผู�
         ("เล่าให้ผู้ใหญ่ที่ไว้ใจอีกคนฟัง เช่น ญาติหรือครูแนะแนว", "นึกชื่อผู้ใหญ่ 1 คนที่คุยด้วยแล้วสบายใจ", ["ญาติ", "ครูแนะแนว", "ผู้ใหญ่"]),
     ],
     "cheating": [
-        ("คุยกับเขาแบบนิ่งๆ โดยเริ่มจากสิ่งที่คุณรู้ แล้วฟังคำตอบ", "เขียนประโยคแรกที่อยากพูดกับเขาไว้ก่อน", ["คุย", "พูด"]),
+        ("คุยกับแฟนแบบนิ่งๆ โดยเริ่มจากสิ่งที่คุณรู้ แล้วฟังคำตอบ", "เขียนประโยคแรกที่อยากพูดกับเขาไว้ก่อน", ["คุย", "พูด"]),
         ("ให้เวลาตัวเองตั้งหลักก่อน แล้วเล่าให้เพื่อนสนิทหรือคนที่ไว้ใจฟัง", "ทักเพื่อนสนิท 1 คนว่าอยากมีคนฟัง", ["ตั้งหลัก", "เพื่อน"]),
         ("เขียนไว้ว่าคุณต้องการอะไรจากความสัมพันธ์นี้ ก่อนตัดสินใจว่าจะไปต่อหรือพอแค่นี้", "เขียน 3 อย่างที่คุณต้องการจากคนที่เป็นแฟน", ["เขียน", "ต้องการ"]),
+    ],
+    "third_party": [  # v44 คนที่สามในเรื่องแฟนนอกใจมาแซะ/ประจานในโซเชียล
+        ("ไม่ตอบโต้หรือคอมเมนต์กลับ เพราะยิ่งตอบเรื่องยิ่งยาว และคนที่เจ็บซ้ำคือคุณ", "ปิดแจ้งเตือนหรือกดซ่อนสตอรี่ของเขาไว้ก่อน", ["ไม่ตอบ", "ปิดแจ้งเตือน"]),
+        ("ซ่อน บล็อก หรือเลิกติดตามบัญชีของเขาชั่วคราว จะได้ไม่ต้องเห็นอะไรที่สะกิดแผล", "กดบล็อกหรือซ่อนบัญชีนั้นก่อน 1 บัญชี", ["บล็อก", "เลิกติดตาม", "ซ่อน"]),
+        ("ถ้าเขาเอ่ยชื่อ เอารูป หรือข้อมูลของคุณไปโพสต์ แคปเก็บหลักฐานไว้ แล้วกดรายงานหรือเล่าให้ผู้ใหญ่ที่ไว้ใจช่วย", "แคปหน้าจอเก็บไว้ในโฟลเดอร์เดียว ยังไม่ต้องทำอะไรต่อ", ["แคป", "หลักฐาน", "รายงาน"]),
     ],
     "crush": [
         ("ใช้เวลาด้วยกันแบบสองคนมากขึ้น เช่น ชวนคุยหรือทำกิจกรรมที่ชอบเหมือนกัน", "ชวนเขาทำอะไรสั้นๆ ด้วยกัน 1 อย่างในสัปดาห์นี้", ["สองคน", "ชวน"]),
@@ -278,7 +283,46 @@ PICK_RE = [re.compile(r"(?:ข้อ|อัน|ทาง|วิธี|แบบ)
 # ---------------------------------------------------------------------
 # อ่านเรื่องต่อข้อความ
 # ---------------------------------------------------------------------
+THIRD_PARTY_KINDS = ("hurt", "conflict", "excluded", "unheard", "cyber", "compare", "worthless")
+
+# v44 ผู้ใช้แก้ว่าบอทเข้าใจผิดบางส่วน ("ไม่ใช่เพื่อน" "เขาไม่ได้เป็นเพื่อนเรา" "ไม่ใช่เรื่องเรียน")
+# เดิมบอทขอโทษแล้วให้เล่าใหม่ทั้งหมด (ลืมเรื่องที่เข้าใจถูกแล้ว) ตอนนี้แก้เฉพาะส่วนที่ผิด แล้วคุยเรื่องเดิมต่อ
+DENY_WORD = {  # คำที่ผู้ใช้ปฏิเสธ -> ด้านที่บอทเข้าใจผิด
+    "เพื่อนร่วมงาน": "work", "เพื่อนสนิท": "friends", "เพื่อนในห้อง": "friends", "เพื่อน": "friends", "กลุ่มเพื่อน": "friends",
+    "แฟนเก่า": "love", "แฟน": "love", "คนคุย": "love",
+    "พ่อแม่": "family", "พ่อ": "family", "แม่": "family", "ที่บ้าน": "family", "ครอบครัว": "family", "พี่": "family", "น้อง": "family",
+    "ครู": "study", "เรื่องเรียน": "study", "การเรียน": "study", "เรียน": "study", "สอบ": "study", "การบ้าน": "study",
+    "หัวหน้า": "work", "งาน": "work", "ที่ทำงาน": "work",
+}
+_DENY_ALT = "|".join(sorted(DENY_WORD, key=len, reverse=True))
+_WHO = r"(?:(?:ก็|เอ่อ|อ่า|อ่อ|ปล่าว|เปล่า|ไม่)\s*)?(?P<who>(?:ผู้หญิง|ผู้ชาย|ยัย|อี|นาง|คน|เขา|เค้า|มัน)\S{0,6}?)?\s*"
+CORRECT_RE = re.compile(r"^" + _WHO + r"(?:ไม่ใช่|ไม่ได้เป็น|ไม่ได้หมายถึง|ไม่ได้พูดถึง|ไม่ได้(?:พูด|บอก)ว่า(?:เป็น)?)\s*(?:เรื่อง)?(?P<deny>" + _DENY_ALT + r")"
+                        r"(?:กัน)?(?:ของ)?(?:เรา|ฉัน|ผม|หนู|กู)?(?:สักหน่อย|ซะหน่อย|หรอก|นะ|อะ|อ่ะ|ค่ะ|ครับ|คับ|จ้า|ๆ|\s)*"
+                        r"(?:(?:(?:แต่|มัน|เขา|เค้า)?\s*(?:เป็น|คือ)|(?<=\s))\s*(?P<real>\S.{0,39}))?$")
+
+
+def detect_correction(text: str) -> dict | None:
+    """{"deny": ด้านที่ผิด, "word": คำที่ปฏิเสธ, "who": คำเรียกคน, "real": ที่ผู้ใช้บอกว่าจริงๆ เป็น} หรือ None"""
+    t = S.clean(text)
+    t = re.sub(r"[.!?…~]+$", "", t).strip()
+    if len(t) > 70:
+        return None
+    m = CORRECT_RE.match(t)
+    if not m:
+        return None
+    word = m.group("deny")
+    return {"deny": DENY_WORD[word], "word": word, "who": (m.group("who") or "").strip() or None,
+            "real": (m.group("real") or "").strip() or None}
+
+
+THIRD_NAME = "คนที่เข้ามาในเรื่องของคุณกับแฟน"
+AREA_TOPIC = {"love": "relationship", "friends": "excluded_group", "family": "family_conflict", "study": "study_stress",
+              "work": "workload", "loss": "grief", "path": "future", "self": None}
+
+
 def _area_of(kind: str, text: str, person: str | None, all_text: str) -> str:
+    if kind in THIRD_PARTY_KINDS and S.third_party(text, all_text):
+        return "love"  # v44 "ผู้หญิงคนนั้นลงสตอรี่แซะเรา" ระหว่างเล่าเรื่องแฟนนอกใจ = เรื่องแฟน ไม่ใช่เรื่องเพื่อน
     if kind == "compare":
         return "family" if any(k in text for k in ("แม่", "พ่อ", "ที่บ้าน", "พี่", "น้อง", "ลูกคนอื่น", "ลูกบ้านอื่น")) else "study"
     if kind in ("conflict", "hurt", "decision", "excluded", "unheard"):
@@ -735,10 +779,18 @@ class _State:
         self.advice_pending = False
         self.said = ""  # ทุกอย่างที่ผู้จัดการเคยพูด (ใช้กันพูดซ้ำ ไม่อ่านข้อความของบอทจริง)
         self.turn = 0
+        self.last_third: str | None = None  # v44 คนที่สามที่ผู้ใช้เพิ่งพูดถึง (ใช้ตีความ "เขา" ในข้อความถัดไป)
+        self.orphan: dict | None = None  # v44 เรื่องที่ผู้ใช้บอกว่าเข้าใจผิด แต่ยังไม่รู้ว่าเป็นเรื่องไหน
+        self.denied: dict[str, str] = {}  # v44 ด้านที่ผู้ใช้บอกว่าบอทเข้าใจผิด -> ด้านที่ถูก (หรือ "" ถ้ายังไม่รู้)
+        self.prev_active: str | None = None
 
 
 def _options_for(area: str, rec: dict, tried_text: str = "") -> list[tuple]:
     kinds = list(reversed(rec["kinds"]))  # ชนิดล่าสุดมาก่อน
+    if area in ("family", "love") and "hurt" in kinds and len(kinds) > 1:
+        kinds = [k for k in kinds if k != "hurt"] + ["hurt"]  # v44 โดนคนในบ้าน/แฟนด่า: ใช้วิธีของเรื่องหลักก่อน (วิธีรับมือเพื่อนแกล้งไม่เข้ากับคนในบ้าน)
+    if rec.get("third"):  # v44 คนที่สามมาแซะ: วิธีรับมือในโซเชียล 2 ข้อ แล้วค่อยเรื่องแฟน (ไม่ใช่วิธีรับมือเพื่อนแกล้ง)
+        kinds = ["third_party"] + [k for k in kinds if k not in ("hurt", "cyber", "excluded", "conflict")]
     if area == "path":
         kinds = ["path"] + kinds
     if "hurt" in kinds:
@@ -750,7 +802,11 @@ def _options_for(area: str, rec: dict, tried_text: str = "") -> list[tuple]:
                 out.append(o)
     given = rec.get("given", [])
     fresh = [o for o in out if o not in given]
-    return (fresh or out)[:3]
+    pool = fresh or out
+    if rec.get("third") and len(pool) > 3:  # v44 รับมือคนที่สาม 2 ข้อ + เรื่องแฟน 1 ข้อ
+        third = [o for o in pool if o in OPTIONS["third_party"]]
+        pool = third[:2] + [o for o in pool if o not in third] + third[2:]
+    return pool[:3]
 
 
 def _st(rec: dict) -> dict:
@@ -835,13 +891,172 @@ def _lead_for_tried(text: str) -> str:
     return "ขอบคุณที่เล่าให้ฟังครับ ลองดูทางที่พอทำได้แบบนี้นะ"
 
 
+LOVE_BASE = {"cheating": "แค่รู้ว่าแฟนนอกใจก็เจ็บมากแล้ว", "breakup": "แค่ต้องเลิกกับแฟนก็เจ็บมากแล้ว"}
+PERSON_DENY = {"เพื่อน", "เพื่อนสนิท", "เพื่อนในห้อง", "กลุ่มเพื่อน", "เพื่อนร่วมงาน", "แฟน", "แฟนเก่า", "คนคุย", "พ่อแม่", "พ่อ", "แม่",
+               "พี่", "น้อง", "ครู", "หัวหน้า"}
+
+
+def _echo_event(text: str, who: str | None) -> str:
+    """ท่อนเหตุการณ์ที่ผู้ใช้เล่า (เปลี่ยนสรรพนามแล้ว) เช่น "ผู้หญิงคนนั้นไปลงสตอรี่แซะคุณ" """
+    e = S.to_you(S._clause(S.clean(text), who or None, 60))
+    if who:
+        e = e.replace(who + "ก็", who).replace(who + " ก็", who)
+    e = re.sub(r"^(แล้ว|ก็|แต่)\s*", "", e)
+    return re.sub(r"\s*(อีก|ด้วย|อีกแล้ว)$", "", e).strip()
+
+
+def _repair(state: _State, corr: dict, t: str, topic: str | None) -> dict:
+    """v44 ผู้ใช้บอกว่าบอทเข้าใจผิดบางส่วน -> ย้ายเรื่องที่เข้าใจผิดไปไว้กับเรื่องที่ถูก แล้วคุยเรื่องเดิมต่อ (ไม่ให้เล่าใหม่ทั้งหมด)"""
+    wrong_area = corr["deny"]
+    wrong = state.areas.pop(wrong_area)
+    if state.pending:
+        state.pending = [a for a in state.pending if a != wrong_area] or None
+    wrong_text = wrong["texts"][-1]
+    context = " ".join(" ".join(r["texts"]) for r in state.areas.values())
+    real = corr.get("real") or ""
+    tp = S.third_party(" ".join(wrong["texts"]) + " " + real, context)
+    target = None
+    if tp and (("love" in state.areas) or S.LOVE_HURT_CONTEXT.search(context + " " + real)):
+        target = "love"
+    if target is None and real:
+        target = next((a for a in analyze(real, context) if a != wrong_area), None)
+    if target is None and state.areas:
+        target = list(state.areas)[-1]  # เรื่องล่าสุดที่เล่าไว้ก่อนหน้า
+    who = corr.get("who")
+    if not who or re.fullmatch(r"(เขา|เค้า|มัน)(คน)?(นั้น|นี้)?", who):
+        who = tp or who or _first_who(wrong_text)
+    word = corr["word"]
+    real_person = S._first(re.sub(r"^(หมายถึง|คือ|เป็น)", "", real), S.PEOPLE) if real else None
+    deny = (f"{who or 'เขา'}ไม่ใช่{word}ของคุณ" if word in PERSON_DENY else f"เรื่องนี้ไม่ใช่เรื่อง{word}")
+    if real_person and word in PERSON_DENY and not tp:
+        deny = f"คนที่พูดถึงคือ{real_person} ไม่ใช่{word}"
+    head = "ขอโทษครับ ผมเข้าใจผิดไปเอง"
+    state.prev_active = state.active
+    if target is None:  # ยังไม่รู้ว่าเป็นเรื่องไหน: ถามเฉพาะส่วนที่ผิด ไม่ให้เล่าใหม่ทั้งหมด
+        state.denied[wrong_area] = ""
+        state.orphan = wrong
+        state.active = None
+        q = (f"แล้ว{who or 'คนนั้น'}เป็นใครสำหรับคุณเหรอครับ เล่าต่อจากตรงนี้ได้เลย ไม่ต้องเล่าใหม่ทั้งหมด" if word in PERSON_DENY
+             else "งั้นเป็นเรื่องเกี่ยวกับอะไรครับ เล่าต่อจากตรงนี้ได้เลย ไม่ต้องเล่าใหม่ทั้งหมด")
+        parts = [f"{head} {deny} ขอบคุณที่บอกนะครับ", q]
+        state.said += "\n" + "\n".join(parts)
+        return {"parts": parts, "action": "repair", "area": None}
+    state.denied[wrong_area] = target
+    rec = state.areas.get(target)
+    if rec is None:
+        rec = state.areas[target] = {"kinds": [], "texts": [], "person": None, "stage": "new", "first": state.turn}
+    rec["kinds"] += [k for k in wrong["kinds"] if k not in rec["kinds"] and k != "excluded"]
+    rec["texts"] += [x for x in wrong["texts"] if x not in rec["texts"]]
+    if real:
+        rec["texts"].append(real)
+    if tp:
+        rec["third"] = tp
+    state.active = target
+    echo = _echo_event(wrong_text, who)
+    if real_person and not tp and echo:
+        echo = re.sub(r"^(เขา|เค้า|มัน)", real_person, echo)
+    if target == "love" and tp:
+        deny = f"{who}ไม่ใช่{word}ของคุณ แต่เป็น{THIRD_NAME}" if word in PERSON_DENY else deny
+        main = next((k for k in rec["kinds"] if k in LOVE_BASE), None)
+        base = LOVE_BASE.get(main, f"เรื่อง{label(target, rec)}ก็หนักอยู่แล้ว")
+        mid = f"{base} พอ{echo}อีก มันเหมือนโดนซ้ำตรงแผลเดิมเลยนะครับ" if echo else ""
+    else:
+        mid = f"งั้นที่{echo} ก็เป็นส่วนหนึ่งของเรื่อง{label(target, rec)}ที่เล่ามานะครับ" if echo else ""
+    first = f"{head} {deny} ขอบคุณที่บอกนะครับ"
+    parts = [first] + ([mid] if mid and len(mid) <= 150 else [])
+    q = OFFER if rec["stage"] not in ("options", "planned") else "ตอนนี้อะไรที่ค้างอยู่ในใจที่สุดครับ"
+    parts.append(q)
+    rec["stage"] = "offered" if q == OFFER else rec["stage"]
+    state.said += "\n" + "\n".join(parts)
+    return {"parts": parts, "action": "repair", "area": target}
+
+
+def _ack_correction(state: _State, corr: dict) -> dict:
+    """v44 ผู้ใช้แก้ว่า "ไม่ใช่เพื่อน" แต่ระบบเก็บเรื่องไว้ถูกด้านแล้ว (คำตอบของบอทอาจพูดกำกวม) -> รับคำแก้ แล้วคุยเรื่องเดิมต่อ"""
+    a = state.active or next(iter(state.areas))
+    state.active = a
+    rec = state.areas[a]
+    state.denied.setdefault(corr["deny"], a)
+    who = corr.get("who")
+    if not who or re.fullmatch(r"(เขา|เค้า|มัน)(คน)?(นั้น|นี้)?", who):
+        who = rec.get("third") or who
+    word = corr["word"]
+    deny = f"{who or 'เขา'}ไม่ใช่{word}ของคุณ" if word in PERSON_DENY else f"เรื่องนี้ไม่ใช่เรื่อง{word}"
+    if a == "love" and rec.get("third") and word in PERSON_DENY:
+        deny += f" แต่เป็น{THIRD_NAME}"
+    first = f"ขอโทษครับ ถ้าผมพูดให้เข้าใจผิด {deny} ผมยังจำเรื่อง{label(a, rec)}ที่เล่ามาได้อยู่นะครับ"
+    q = OFFER if rec["stage"] not in ("options", "planned") else "ตอนนี้อะไรที่ค้างอยู่ในใจที่สุดครับ"
+    if q == OFFER:
+        rec["stage"] = "offered"
+    parts = [first, q]
+    state.said += "\n" + "\n".join(parts)
+    return {"parts": parts, "action": "repair", "area": a}
+
+
+def _new_event_reflect(t: str) -> str:
+    """v44 สะท้อนเหตุการณ์ที่ผู้ใช้เพิ่งเล่าด้วยคำของเขาเอง"""
+    echo = _echo_event(re.sub(r"^(วันนี้|เมื่อวาน|เมื่อคืน|เมื่อเช้า|เมื่อกี้|ล่าสุด)\s*", "", S.clean(t)), None)
+    echo = re.sub(r"(เรา|ฉัน|กู)(?!ะ)", "คุณ", echo)
+    if not echo:
+        return "ขอบคุณที่เล่าเพิ่มนะครับ ทำให้เข้าใจมากขึ้นเลยว่าทำไมถึงหนักใจ"
+    if re.search(r"(ด้วย|อีก|อีกแล้ว)\s*$", S.clean(t)):
+        return f"แล้ว{echo}อีก เรื่องยิ่งหนักขึ้นไปอีกเลยนะครับ"
+    return f"ที่{echo} ฟังแล้วหนักใจแทนเลยครับ"
+
+
+THIRD_Q = "ตอนนี้คุณกับแฟนยังคุยกันอยู่ไหมครับ หรือยังไม่ได้คุยเรื่องนี้กันเลย"
+
+
+def _third_reflect(rec: dict, t: str, who: str) -> str:
+    main = next((k for k in rec["kinds"] if k in LOVE_BASE), None)
+    base = LOVE_BASE.get(main, f"เรื่อง{label('love', rec)}ก็หนักอยู่แล้ว")
+    echo = _echo_event(t, who)
+    if not echo:
+        return f"{base} ยังต้องมาเจอ{who}อีก มันเหมือนโดนซ้ำตรงแผลเดิมเลยนะครับ"
+    return f"{base} พอ{echo}อีก มันเหมือนโดนซ้ำตรงแผลเดิมเลยนะครับ"
+
+
+def _first_who(text: str) -> str | None:
+    m = re.search(r"(ผู้หญิง|ผู้ชาย|ยัย|อี|นาง)\S{0,2}(คน)?(นั้น|นั่น|นี้|นี่)", text or "")
+    return m.group(0) if m else None
+
+
 def _advance(state: _State, text: str, advice: bool, topic: str | None) -> dict | None:
     """ไล่ 1 ข้อความผู้ใช้: อัปเดตสถานะ แล้วคืน {"parts", "action", "area"} หรือ None (ให้ chatbot ตอบแบบเดิม)"""
     state.turn += 1
     t = S.clean(text)
     low = t.lower()
+    corr = detect_correction(t)
+    if corr and corr["deny"] in state.areas:
+        return _repair(state, corr, t, topic)  # v44 แก้เฉพาะส่วนที่เข้าใจผิด แล้วคุยเรื่องเดิมต่อ
+    if corr and state.areas and (state.active or len(state.areas) == 1):
+        rec_now = state.areas[state.active or next(iter(state.areas))]
+        if corr["word"] not in " ".join(rec_now["texts"]):  # ถ้าคำที่ปฏิเสธคือเรื่องที่เล่าอยู่เอง ("ไม่ใช่เรื่องงาน") = ทั้งเรื่องผิด ให้ระบบเดิมถามใหม่
+            return _ack_correction(state, corr)
     all_text = " ".join(" ".join(r["texts"]) for r in state.areas.values()) + " " + t
     found = analyze(t, all_text)
+    if state.orphan is not None and found:  # v44 ผู้ใช้ตอบว่าเรื่องที่เข้าใจผิดจริงๆ เป็นเรื่องไหน -> รวมกลับเข้าเรื่องนั้น
+        tgt = next(iter(found))
+        orphan, state.orphan = state.orphan, None
+        rec = state.areas.setdefault(tgt, {"kinds": [], "texts": [], "person": None, "stage": "new", "first": state.turn})
+        rec["kinds"] += [k for k in orphan["kinds"] if k not in rec["kinds"] and k != "excluded"]
+        rec["texts"] = orphan["texts"] + rec["texts"]
+        for a, v in state.denied.items():
+            if not v:
+                state.denied[a] = tgt
+    if state.last_third and "love" in state.areas and "friends" in found and "friends" not in state.areas \
+            and re.match(r"^(แล้ว|วันนี้|เมื่อวาน)?\s*(เขา|เค้า|มัน|นาง|ยัยนั่น|ยัยนั้น)", t):
+        found["love"] = found.pop("friends")  # v44 "เขาเดินผ่านแล้วหัวเราะใส่เรา" ต่อจากที่เล่าถึงผู้หญิงคนนั้น = คนเดิม
+        pronoun_third = state.last_third
+    else:
+        pronoun_third = None
+    for a in [x for x in found if x in state.denied]:  # v44 ด้านที่ผู้ใช้เคยบอกว่าไม่ใช่ -> ไปรวมกับด้านที่ถูก
+        tgt = state.denied[a] or state.active
+        rec = found.pop(a)
+        if tgt and tgt != a:
+            dst = found.setdefault(tgt, {"kinds": [], "segs": [], "person": None, "text": rec["text"]})
+            dst["kinds"] += [k for k in rec["kinds"] if k not in dst["kinds"] and k != "excluded"]
+            dst["segs"] = dst.get("segs", []) + rec.get("segs", [])
     # ความรู้สึกล้วนๆ (เหงา ไม่ดีพอ หมดแรง) ระหว่างคุยเรื่องอื่น = ส่วนหนึ่งของเรื่องที่คุยอยู่
     if state.active:
         for a in list(found):
@@ -869,6 +1084,10 @@ def _advance(state: _State, text: str, advice: bool, topic: str | None) -> dict 
         return state.areas[area]
 
     def reply(parts, action, area, stage=None):
+        if area and len(parts) == 1 and action in ("ask_tried", "detail", "reflect") and len(re.sub(r"\s", "", t)) >= 12 \
+                and area in state.areas:
+            # v44 ผู้ใช้เล่าเหตุการณ์ใหม่ ("วันนี้มันเอารูปเราไปลงไอจีด้วย") แต่คำตอบมีแค่คำถาม -> สะท้อนเรื่องที่เพิ่งเล่าก่อน
+            parts = [_new_event_reflect(t)] + parts
         if area and stage:
             state.areas[area]["stage"] = stage
         state.said += "\n" + "\n".join(parts)
@@ -1020,6 +1239,26 @@ def _advance(state: _State, text: str, advice: bool, topic: str | None) -> dict 
         rec["texts"].append(t)
     stage = rec["stage"]
 
+    tp = (S.third_party(t, all_text) or pronoun_third) if a == "love" else None
+    if tp:
+        state.last_third = tp if not pronoun_third else pronoun_third
+    if tp and not any(k in THIRD_PARTY_KINDS for k in S.kinds_of(t)):
+        # "ผู้หญิงคนนั้นเป็นรุ่นพี่ที่โรงเรียน" = บอกว่าเป็นใคร ยังไม่ได้ทำอะไร
+        m = re.search(re.escape(tp) + r"\s*(ก็)?(เป็น|คือ)\s*(.{2,40})$", t)
+        if m and not advice and not decision_q and stage not in ("options", "planned"):
+            rec["third"] = tp
+            near = re.search(r"โรงเรียน|ห้อง|ที่ทำงาน|รุ่นพี่|รุ่นน้อง|เพื่อน|ข้างบ้าน|ชมรม|ออฟฟิศ", m.group(3))
+            tail = "ต้องเจอหน้ากันบ่อยแบบนี้ ยิ่งทำใจยากขึ้นไปอีกเลยนะครับ" if near else "เข้าใจภาพมากขึ้นเลยครับ"
+            who_is = S.to_you(m.group(3))
+            return reply([f"อ๋อ {tp}เป็น{who_is} {tail}", THIRD_Q if not _said(state.said, THIRD_Q) else OFFER], "third", a, "asked")
+        tp = None
+    elif tp:
+        rec["third"] = tp
+    if tp and not advice and not decision_q and stage not in ("options", "planned"):
+        # v44 คนที่สามในเรื่องแฟนนอกใจ ("ผู้หญิงคนนั้นลงสตอรี่แซะ") -> สะท้อนว่าเจ็บซ้ำ ไม่ถามแบบเรื่องเพื่อนแกล้ง
+        rec["third"] = tp
+        return reply([_third_reflect(rec, t, tp), THIRD_Q if not _said(state.said, THIRD_Q) else OFFER], "third", a,
+                     "offered" if _said(state.said, THIRD_Q) else "asked")
     fl = _flow(rec, t, a, False)
     if fl:
         return reply(fl["parts"], _flow_action(fl), a, fl["stage"])
@@ -1074,7 +1313,9 @@ def _advance(state: _State, text: str, advice: bool, topic: str | None) -> dict 
             parts = [f"อยากช่วยคิดทางออกเรื่อง{label(a, rec)}ด้วยครับ แต่ขอเข้าใจให้ตรงก่อนนิดนึง",
                      "ตอนนี้ติดตรงไหนมากที่สุดครับ" + (f" เช่น {ex}" if ex else "")]
             return reply(parts, "ask_specific", a, "asked")
-        lead = _lead_for_tried(t) if stage == "tried" else f"ได้ครับ ลองดูทางที่พอทำได้เรื่อง{label(a, rec)}กันนะครับ"
+        lead = _lead_for_tried(t) if stage == "tried" else (
+            f"ได้ครับ ลองดูทางรับมือทั้งเรื่อง{rec['third']}และเรื่องแฟนกันนะครับ" if rec.get("third")
+            else f"ได้ครับ ลองดูทางที่พอทำได้เรื่อง{label(a, rec)}กันนะครับ")
         parts = _options_parts(a, rec, t if stage == "tried" else "", lead)
         state.advice_pending = False
         return reply(parts, "options", a, "options")

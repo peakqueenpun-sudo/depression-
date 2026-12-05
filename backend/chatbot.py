@@ -11,11 +11,13 @@
 แก้เนื้อหาคำแนะนำได้ที่ KNOWLEDGE ด้านล่าง (ทุกหัวข้อมี 5 ช่อง: kw, feel, worth, options, questions)
 """
 import itertools
+import re
 import random
 
 from .root_cause import detect_root_cause
 from .dialogues import casual_reply, ambiguous_check, is_positive, is_negative
 from . import story as story_mod
+from . import grounding
 from . import manager as manager_mod
 from . import encourage as encourage_mod  # v32 เพื่อนชวนระบาย
 from . import situation as situation_mod  # v35 โครงงาน (ให้กำลังใจ/ไม่แน่ใจก็บอกตรงๆ) + ครอบครัวที่ v34 ตอบพลาด
@@ -44,7 +46,7 @@ LAYOUT_LIMITS = {
     "one_long": (1, MAX_LONG_CHARS),
 }
 # เลขเวอร์ชันของแชทบอท ใช้ตรวจว่าเครื่องเรารันโค้ดชุดล่าสุดจริง (ขึ้นในเทอร์มินัลตอนเปิดเซิร์ฟเวอร์ และใน /api/health)
-CHATBOT_BUILD = "v43-counsel"
+CHATBOT_BUILD = "v44-grounded"
 
 # ---------------------------------------------------------------------
 # คลังความรู้ต่อหัวข้อ
@@ -1717,6 +1719,7 @@ def _detect_core(history: list[dict], classifier=None, use_nlp: bool = True, _pr
 # v16: หัวข้อหลัก/หัวข้อรอง + ความมั่นใจ + ควรถามสำรวจก่อนไหม
 # ---------------------------------------------------------------------
 # หัวข้อ "เรื่องงาน/การเรียน" ที่มักเป็นแค่เรื่องหน้าฉาก ถ้าผู้ใช้ยังไม่บอกต้นตอ ควรถามสำรวจก่อนให้คำแนะนำ
+LOVE_MISREAD_TOPICS = {"bullying", "cyberbullying", "excluded_group", "toxic_friend", "friend_drift", "peer_pressure", "loneliness", None}
 TASK_TOPICS = {"study_stress", "exam_fail", "group_work", "workload", "no_way_out_workload", "parttime_work", "future"}
 SWITCH_KW_MIN = 3        # keyword ของหัวข้อใหม่ในข้อความล่าสุดต้องได้อย่างน้อยเท่านี้จึงสลับหัวข้อ
 SECONDARY_MIN = 0.18     # หัวข้อรองต้องได้คะแนนรวมอย่างน้อยเท่านี้ (หรือมี keyword ตั้งแต่ 3 ขึ้นไป)
@@ -1955,13 +1958,19 @@ def build_reply(history: list[dict], sentiment: str, used_replies: set | None = 
         out["parts"] = [" ".join(x.strip() for x in pieces if x.strip())]  # กล่องเดียวยาว (ไม่เกิน MAX_LONG_CHARS)
     else:
         out["parts"] = _fit_max_bubbles(split_to_bubbles(pieces), LAYOUT_LIMITS.get(out["layout"], (MAX_BUBBLES,))[0])
-    if not out["is_crisis"]:  # v32 เคยบอกว่าไม่อยากได้คำแนะนำ -> ไม่เสนออีก / ผู้ใช้ยอมเล่าหลังลังเล -> ขอบคุณสั้นๆ ก่อน
+    if not out["is_crisis"] and (out.get("plan") or {}).get("action") not in ("repair", "third"):  # v32 เคยบอกว่าไม่อยากได้คำแนะนำ -> ไม่เสนออีก / ผู้ใช้ยอมเล่าหลังลังเล -> ขอบคุณสั้นๆ ก่อน
         out["parts"] = encourage_mod.keep_listening(history, out["intent"], out["parts"], "\n".join(used_replies or ()))
         held = encourage_mod.deepen(history, out["intent"], out["parts"], "\n".join(used_replies or ()))  # v33
         if out["intent"] == "advice" and held != out["parts"]:
             out["intent"] = "advice_held"  # v34 ระบบเดิมจะให้คำแนะนำ แต่ผู้ใช้ไม่ได้ขอ -> บอทฟังต่อแทน (ให้ log/การวัดผลแยกได้)
         out["parts"] = held
         out["parts"] = encourage_mod.thank_after_hesitation(history, out["intent"], out["parts"], "\n".join(used_replies or ()))
+    if not out["is_crisis"] and out["layout"] != "dialogue":
+        # v44 ด่านตรวจตอบตรงเรื่อง: ตัดกล่องที่อ้างเรื่องที่ผู้ใช้ไม่ได้เล่า (เช่น "เลิกกันมานานเท่าไหร่" ทั้งที่ยังไม่ได้เลิก)
+        fixed, dropped = grounding.guard(out["parts"], history, "\n".join(used_replies or ()))
+        if dropped:
+            print(f"🧭 ด่านตอบตรงเรื่องตัดกล่องที่อ้างเรื่องที่ผู้ใช้ไม่ได้เล่า: {dropped}")
+            out["parts"], out["grounding_fix"] = fixed, dropped
     out["reply_text"] = "\n\n".join(out["parts"])
     out.pop("reply_parts", None)
     return out
@@ -2019,6 +2028,21 @@ def _build_reply(history: list[dict], sentiment: str, used_replies: set | None =
     strength = max(keyword_scores([{"sender": "user", "content": last_l}]).values(), default=0)
     moment = encourage_mod.detect(last, strength)
     # "ไม่รู้จะอธิบายยังไงดี" มีคำว่า "ยังไงดี" แต่ไม่ได้ขอคำแนะนำ
+    if moment == "correction" or manager_mod.detect_correction(last):
+        # v44 "ไม่ใช่เพื่อน" ระหว่างเล่าเรื่อง: แก้เฉพาะส่วนที่บอทเข้าใจผิดแล้วคุยเรื่องเดิมต่อ (เดิมขอให้เล่าใหม่ทั้งหมด)
+        fix = manager_mod.step(history, is_advice_request, None)
+        if fix and fix["action"] == "repair":
+            area_topic = manager_mod.AREA_TOPIC.get(fix["area"])
+            return {"reply_parts": fix["parts"], "reply_text": "", "topic": area_topic, "secondary_topic": None,
+                    "confidence": None, "topic_source": "repair", "intent": "repair", "is_crisis": False, "layout": "story",
+                    "plan": {"action": "repair", **fix["state"]}}
+        corr = manager_mod.detect_correction(last)
+        real = re.sub(r"^(เป็น|คือ|หมายถึง)?\s*(เรื่อง)?", "", (corr or {}).get("real") or "").strip()
+        if real and len(real) <= 20 and story_mod._first(real, story_mod.PEOPLE + ["เรียน", "งาน", "เงิน", "สอบ", "บ้าน"]):
+            # v44 "ไม่ใช่เรื่องงาน เรื่องแฟน" -> ผู้ใช้บอกแล้วว่าเป็นเรื่องอะไร ไม่ต้องถามว่า "จริงๆ แล้วเป็นเรื่องอะไร"
+            return {"reply_parts": ["ขอโทษครับ ผมเข้าใจผิดไปเอง ขอบคุณที่บอกนะครับ", f"เรื่อง{real}เป็นยังไงบ้างครับ เล่าให้ผมฟังได้เลย"],
+                    "reply_text": "", "topic": None, "secondary_topic": None, "confidence": None, "topic_source": "repair",
+                    "intent": "encourage_correction", "is_crisis": False, "layout": "dialogue"}
     if moment and (not advice or moment in encourage_mod.OVERRIDE_ADVICE):
             return {"reply_parts": encourage_mod.reply(history, moment, used_text), "reply_text": "", "topic": None,
                     "secondary_topic": None, "confidence": None, "topic_source": "encourage",
@@ -2067,8 +2091,13 @@ def _build_reply(history: list[dict], sentiment: str, used_replies: set | None =
         meta = {**meta, "topic": topic, "topic_source": "story"}
     # v24 ผู้จัดการบทสนทนา: แยกหลายเรื่อง / เข้าใจว่าปัญหาคืออะไร / ช่วยหาทางออกทีละขั้น
     mgr = manager_mod.step(history, is_advice_request, topic)
+    if mgr and mgr["parts"] and mgr.get("area") not in (None, "friends", "self") and topic in LOVE_MISREAD_TOPICS \
+            and manager_mod.AREA_TOPIC.get(mgr["area"]):
+        # v44 "ผู้หญิงคนนั้นลงสตอรี่แซะ" ในเรื่องแฟนนอกใจ / "เขาด่าเรา" ในเรื่องที่บ้าน: ผู้จัดการบทสนทนารู้ว่าเป็นเรื่องไหน
+        # (ไม่ใช่เรื่องเพื่อนแกล้ง) -> ใช้หัวข้อของเรื่องนั้น
+        meta = {**meta, "topic": manager_mod.AREA_TOPIC[mgr["area"]], "secondary_topic": topic, "topic_source": "manager"}
     if mgr and mgr["parts"]:
-        intent = {"options": "advice", "plan": "advice", "alt": "advice", "after_plan": "advice", "advice_step": "advice",
+        intent = {"options": "advice", "plan": "advice", "alt": "advice", "after_plan": "advice", "advice_step": "advice", "third": "vent",
                   "multi": "clarify", "ask_specific": "clarify"}.get(mgr["action"], "vent")
         if intent == "vent" and topic_info.get("needs_clarify") and mgr["action"] in ("reflect", "decision"):
             intent = "clarify"  # ข้อความแรกที่ยังกำกวม: คำตอบเป็นการถามสำรวจ (ไม่แนะนำ) ติดป้ายเหมือนเดิม

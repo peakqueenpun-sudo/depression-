@@ -132,7 +132,7 @@ def _common(a: str, b: str) -> int:
     return difflib.SequenceMatcher(None, a, b, autojunk=False).find_longest_match(0, len(a), 0, len(b)).size
 
 
-def validate_adapt(out: dict, cands: list[dict], user_text: str, intent: str | None) -> tuple[list[str], str]:
+def validate_adapt(out: dict, cands: list[dict], user_text: str, intent: str | None, story: str | None = None) -> tuple[list[str], str]:
     """ด่านตรวจผลของ LLM คืน (กล่องข้อความ, "") ถ้าผ่าน หรือ ([], เหตุผล)"""
     from .ai import _ALLOWED_DIGITS, FORBIDDEN_PHRASES, _phone_like_numbers
     if not isinstance(out, dict):
@@ -171,6 +171,10 @@ def validate_adapt(out: dict, cands: list[dict], user_text: str, intent: str | N
         return [], "ทำเบอร์สายด่วนในร่างหาย"
     if any(h in text for h in HUMAN_CLAIM):
         return [], "อ้างว่าเป็นมนุษย์/ผู้เชี่ยวชาญ"
+    from . import grounding  # v44 ด่านตอบตรงเรื่อง: ห้ามอ้างเรื่องที่ผู้ใช้ไม่ได้เล่า (เช่น "เลิกกันมานานเท่าไหร่" ทั้งที่ยังไม่ได้เลิก)
+    bad = grounding.unsupported(text, story or user_text)
+    if bad:
+        return [], f"อ้างเรื่องที่ผู้ใช้ไม่ได้เล่า {bad}"
     if intent != "advice":
         added = [w for w in ADVICE_WORDS if w in text and w not in base]
         if added:
@@ -323,6 +327,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     if level == "high":
         return {**result, "conf_reason": why_conf}
     last = next((m["content"] for m in reversed(history) if m["sender"] == "user"), "")
+    story = " ".join(m["content"] for m in history if m["sender"] == "user")  # v44 ใช้ตรวจว่าคำตอบไม่อ้างเรื่องที่ผู้ใช้ไม่ได้เล่า
     conf = draft.get("confidence")
     sure = draft.get("topic") if (conf is not None and conf >= CONF_SURE) or level == "adapt" else None  # ไม่มั่นใจหัวข้อ -> ไม่กรองตามหัวข้อ ให้ LLM เทียบเอง
     try:
@@ -355,7 +360,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     t0 = time.perf_counter()
     try:
         out = call_llm_json(prov, SYSTEM, build_prompt(history, cands, draft.get("intent")))
-        parts, why = validate_adapt(out, cands, last, draft.get("intent"))
+        parts, why = validate_adapt(out, cands, last, draft.get("intent"), story)
     except Exception as err:  # noqa: BLE001  ล่ม ช้า JSON พัง -> ร่างของระบบ
         out, parts, why = None, [], f"เรียก LLM ไม่สำเร็จ: {type(err).__name__}: {err}"
     meta["llm_ms"] = round((time.perf_counter() - t0) * 1000, 1)
@@ -370,7 +375,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     if POLISH:
         fixed, notes = polish(parts, ch, last)
         if notes:
-            again, why2 = validate_adapt({"choice": out["choice"], "reply_parts": fixed}, cands, last, draft.get("intent"))
+            again, why2 = validate_adapt({"choice": out["choice"], "reply_parts": fixed}, cands, last, draft.get("intent"), story)
             if again:
                 parts = again
             else:

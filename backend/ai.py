@@ -299,6 +299,12 @@ def reply_to_chat(history: list[dict], sentiment: str, safety: dict | None = Non
             print(f"คลังบทให้คำปรึกษาใช้ไม่ได้: {type(err).__name__}: {err}")
             c = None
         if c:
+            from . import grounding  # v44 คำตอบในคลังที่ยังอ้างเรื่องที่ผู้ใช้ไม่ได้เล่า -> ให้ระบบเดิม (ผ่านด่านตรวจแล้ว) ตอบแทน
+            story = " ".join(m["content"] for m in history if m["sender"] == "user")
+            if any(grounding.unsupported(p, story) for p in c["parts"] if not grounding.SAFETY_RE.search(p)):
+                print(f"🧭 คลังบทให้คำปรึกษา ({c['counsel_id']}) อ้างเรื่องที่ผู้ใช้ไม่ได้เล่า ใช้ระบบเดิมแทน")
+                c = None
+        if c:
             meta.update(route="counsel", counsel_id=c["counsel_id"], counsel_stage=c["counsel_stage"],
                         counsel_score=c["counsel_score"], counsel_how=c["counsel_how"])
             item = counsel.ITEMS[c["counsel_id"]]
