@@ -479,7 +479,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60"):
         return prov != "none"
     return prov == "ollama"
 
@@ -619,6 +619,8 @@ def _drop_repeats(parts: list[str], history: list[dict]) -> list[str]:
 
 # คำที่มีชื่อคนซ่อนอยู่ข้างใน (อย่า มี "ย่า", พยายาม มี "ยาย", ครู่ มี "ครู", แม่น มี "แม่") ไม่นับว่าพูดถึงคน
 PARROT_OWN_CHARS = 30  # v53 กล่องที่ทวนข้อความผู้ใช้ แต่มีคำของบอทเองอย่างน้อยเท่านี้ ไม่นับว่าลอก
+FAMILY_SAID_RE = re.compile(r"พ่อ(?!ค้า)|แม่(?!ค้า|น)|ที่บ้าน|ผู้ปกครอง|ครอบครัว")  # v59
+FAMILY_WORDS = ("ครอบครัว", "คนในครอบครัว", "ที่บ้าน", "คนที่บ้าน", "คนในบ้าน")
 NOT_PEOPLE_RE = re.compile(r"อย่า|ครู่|แม่น|พ่อค้า|แม่ค้า|พยายาม|ขยาย|เพื่อน(รัก)?สี่ขา|เพื่อนตัว(น้อย|เล็ก)")
 
 
@@ -691,6 +693,8 @@ def _bubble_problem(p: str, users: str, base: str, said: str) -> str:
         return "มีอีโมจิ/ตัวหนา/ลิสต์"
     check = NOT_PEOPLE_RE.sub(" ", SUPPORT_RE.sub(" ", p))
     extra = [w for w in PEOPLE if len(w) >= 2 and w in check and w not in said and w not in ("มีคน", "คนอื่น")]
+    if extra and FAMILY_SAID_RE.search(said):  # v59 ผู้ใช้เล่าถึงพ่อ/แม่/ที่บ้านแล้ว -> บอทพูด "ครอบครัว" ได้
+        extra = [w for w in extra if w not in FAMILY_WORDS]
     if extra:
         return f"พูดถึงคนที่ผู้ใช้ไม่ได้เล่า {extra}"
     last = users.rsplit("\n", 1)[-1].replace(" ", "")
@@ -862,7 +866,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(DIAGNOSE_PARTS), "reply_parts": list(DIAGNOSE_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
-                "topic": draft.get("topic"), "model_name": f"v59-issues+{prov}", "model_version": "diagnose-rule"}
+                "topic": draft.get("topic"), "model_name": f"v60-issues+{prov}", "model_version": "diagnose-rule"}
     if OFFTOPIC_RE.search(last) and not FEEL_HINT_RE.search(last):  # v55 ขอเรื่องนอกหน้าที่ -> ไม่ให้ LLM แต่งร้าน/คำตอบการบ้าน
         parts = list(OFFTOPIC_PARTS) if OFFTOPIC_PARTS[0] not in said_ai else [OFFTOPIC_AGAIN]
         if known:
@@ -870,7 +874,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "off_topic",
-                "topic": draft.get("topic"), "model_name": f"v59-issues+{prov}", "model_version": "offtopic-rule"}
+                "topic": draft.get("topic"), "model_name": f"v60-issues+{prov}", "model_version": "offtopic-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -878,7 +882,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v59-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v60-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -959,4 +963,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v59-issues+{prov}", "model_version": model}
+            "model_name": f"v60-issues+{prov}", "model_version": model}
