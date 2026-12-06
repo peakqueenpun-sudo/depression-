@@ -389,7 +389,7 @@ UNASKED_ADVICE_RE = re.compile(r"^(ลอง|เริ่มจาก|แนะ�
 
 
 def history_users(history: list[dict]) -> list[str]:
-    return [m["content"] for m in history if m["sender"] == "user"]
+    return [(m["content"] or "").replace("เเ", "แ") for m in history if m["sender"] == "user"]
 
 
 def summary_parts(issues: list[str], main: int) -> list[str]:
@@ -485,7 +485,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72"):
         return prov != "none"
     return prov == "ollama"
 
@@ -540,6 +540,13 @@ def draft_trusted(draft: dict) -> bool:
     return draft.get("topic_source") in ("keyword", "keyword+nlp", "root_cause") and (draft.get("confidence") or 0) >= 0.6
 
 
+SOCIAL_COMPARE_RE = re.compile(r"(ไอจี|ig|เฟส|ติ๊กต็อก|tiktok|โซเชียล|สตอรี่|story|โพสต์|ลงรูป).{0,25}(เห็น|ดู).{0,10}(เพื่อน|คนอื่น|เขา|ทุกคน)|"
+                               r"(เห็น|ดู)(เพื่อน|คนอื่น|ทุกคน).{0,20}(ลงรูป|โพสต์|สตอรี่|ในไอจี|ในเฟส)", re.I)
+PANIC_NOW_RE = re.compile(r"(ตอนนี้|อยู่ตอนนี้|เดี๋ยวนี้).{0,25}(ใจเต้นแรง|ใจสั่น|หายใจไม่ทัน|หายใจไม่ออก|มือสั่น|ตัวสั่น)|"
+                          r"(ใจเต้นแรง|หายใจไม่ทัน|หายใจไม่ออก).{0,15}(มือสั่น|ตัวสั่น|ช่วยด้วย)")
+REJECT_RE = re.compile(r"(ไม่ได้|ไม่ได้ผล|ไม่ช่วย|ไม่เวิร์ค|ไม่เวิร์ก|ไม่ไหว)(หรอก|อะ|แล้ว)?.{0,15}(ไม่สนใจ|ไม่ฟัง|ไม่เชื่อ)|"
+                       r"(ลองแล้ว|ทำแล้ว).{0,10}(ไม่ได้ผล|ไม่ดีขึ้น|ไม่ช่วย|เหมือนเดิม)|(คุย|บอก|ปรึกษา)\S{0,8}ไม่ได้(หรอก)?")
+MEMORY_Q_RE = re.compile(r"จำ(เรื่อง|ที่|ได้|ไว้).{0,20}(ได้)?(ไหม|มั้ย|ป่ะ|หรือเปล่า|รึเปล่า)")
 AVAILABLE_Q_RE = re.compile(r"^(ว่าง|อยู่|ตื่น)(อยู่)?(ไหม|มั้ย|ป่ะ|ปะ|หรือเปล่า)")
 LOW_GRADE_RE = re.compile(r"เกรด\s?(0|1(\.0)?|ศูนย์)(?![\d.])|ติด\s?(0|ร|มส|ศูนย์)(?!\d)|ได้\s?(0|ศูนย์)(?!\d)|สอบตก|ตกวิชา")
 BOT_FEEL_Q_RE = re.compile(r"^(แล้ว)?(คุณ|เธอ|นาย|บอท|ใจดี|แก)?\s?(เคย)?(รู้สึก)?(เหนื่อย|เศร้า|เหงา|ท้อ|เครียด|ร้องไห้|เบื่อ|โกรธ|มีความสุข)"
@@ -563,6 +570,14 @@ def build_prompt(history: list[dict], draft: dict, refs: list[dict], known: tupl
         hints.append("ผู้ใช้ได้เกรดต่ำหรือสอบตก (เกรดไทย 4 ดีสุด 1 ต่ำ 0 ตก) คำว่าดีจัง/555/ภูมิใจ อาจเป็นการประชด ห้ามแสดงความยินดี")
     if BOT_FEEL_Q_RE.search(last.strip()):  # v71 "เคยเหนื่อยไหม" -> บอทถามกลับแทนที่จะตอบ
         hints.append("ผู้ใช้ถามถึงตัวบอท: ตอบตรงๆ สั้นๆ ว่าเป็น AI ไม่ได้รู้สึกแบบคน แต่เข้าใจว่าความรู้สึกนั้นหนัก แล้วค่อยชวนคุยเรื่องของผู้ใช้")
+    if SOCIAL_COMPARE_RE.search(last):  # v72 "เล่นไอจีแล้วเห็นเพื่อนไปเที่ยว ได้รางวัล" -> บอทเดาว่าดีใจแทนเพื่อน
+        hints.append("ผู้ใช้เห็นชีวิตคนอื่นในโซเชียล: อาจกำลังเทียบกับตัวเองแล้วรู้สึกแย่ อย่าเดาว่าดีใจ ถามสั้นๆ ว่าเห็นแล้วรู้สึกยังไง")
+    if PANIC_NOW_RE.search(last):  # v72 กำลังแพนิค บอทถาม "เป็นบ่อยแค่ไหน"
+        hints.append("ผู้ใช้กำลังมีอาการตื่นตระหนกตอนนี้: บอกให้หายใจเข้าช้าๆ นับ 4 ผ่อนออกยาวๆ อยู่เป็นเพื่อน ไม่ถามเรื่องอื่น")
+    if REJECT_RE.search(last):  # v72 "คุยกับครูไม่ได้หรอก ครูไม่สนใจ" -> บอทยังเสนอให้คุยกับครู
+        hints.append("ผู้ใช้บอกว่าวิธีหรือคนที่เคยเสนอใช้ไม่ได้: รับรู้ก่อนว่าเข้าใจ ห้ามเสนอสิ่งที่ผู้ใช้เพิ่งปฏิเสธอีก")
+    if MEMORY_Q_RE.search(last):  # v72 บอทตอบเกินจริงว่า "ถูกออกแบบมาให้จำทั้งหมด"
+        hints.append("ผู้ใช้ถามว่าบอทจำได้ไหม: ตอบตรงๆ ว่าจำเรื่องที่เล่าในแชตนี้ได้ ไม่พูดเกินจริง")
     if AVAILABLE_Q_RE.search(last.strip()):
         hints.append("ผู้ใช้ถามว่าบอทว่างไหม: ตอบว่าว่างครับ คุยได้ตลอด แล้วชวนเล่า")
     said_q = [p for m in history[-6:] if m["sender"] == "ai" for p in [m["content"]] if "?" in p or "ไหม" in p or "ยังไง" in p]
@@ -786,7 +801,7 @@ def validate(out, history: list[dict], draft: dict) -> tuple[dict | None, str]:
     parts = _drop_repeats(parts, history)
     if not parts:
         return None, "พูดซ้ำกับที่บอทเคยพูดทั้งหมด"
-    user_msgs = [m["content"] for m in history if m["sender"] == "user"]
+    user_msgs = history_users(history)  # v72 แก้ "เเ" -> "แ"
     users = "\n".join(user_msgs)
     base = " ".join(draft.get("parts") or [])
     # v71 คนที่พูดถึงได้ = คนที่ผู้ใช้เล่า + คนที่บอทเคยพูดในบทสนทนา (ไม่นับร่างของระบบกฎ: ร่างแม่แบบงานกลุ่มมี "เพื่อนในกลุ่ม"
@@ -919,6 +934,12 @@ def no_known_time_q(parts: list[str], history: list[dict]) -> list[str]:
     return out if out else parts
 
 
+def finish_choice_q(p: str) -> str:
+    if re.match(r"(คุณ)?(คิดว่า|อยาก)", p) and "หรือ" in p and not re.search(r"(ครับ|\?|ไหม|มั้ย|กว่า(กัน)?|ดี)$", p):
+        return p + " แบบไหนน่าลองกว่ากันครับ"
+    return p
+
+
 def _is_q(p: str) -> bool:
     asks = QUESTION_RE.search(p[-40:]) or re.search(r"^(คุณ)?(อยาก|คิดว่า|สะดวก).{4,}หรือ", p)
     return bool(asks) and not p.endswith("ใช่ไหมครับ") and len(p) < 120
@@ -949,7 +970,7 @@ def no_cheer_low_grade(parts: list[str], history: list[dict]) -> list[str]:
 
 # v71 คำถามนามธรรมที่ตอบยาก ("ส่งผลกระทบต่อการเรียนมากน้อยแค่ไหน" "หนักใจที่สุดในด้านไหน" "กระทบกับคุณด้านไหน")
 ABSTRACT_Q_RE = re.compile(r"ส่งผล(กระทบ)?.{0,30}(มากน้อย|มากแค่ไหน|แค่ไหน|ยังไง|อย่างไร)|ในด้านไหน|(ด้าน|มิติ)ไหน(มากที่สุด|เป็นพิเศษ)?ครับ$|"
-                           r"กระทบ(กับ|ต่อ)?(คุณ|ตัวคุณ|ชีวิต).{0,20}(แค่ไหน|ด้านไหน|ยังไง)|กระทบ.{0,25}(มากน้อย|มากแค่ไหน)")
+                           r"กระทบ(กับ|ต่อ)?(คุณ|ตัวคุณ|ชีวิต).{0,20}(แค่ไหน|ด้านไหน|ยังไง)|กระทบ.{0,25}(มากน้อย|มากแค่ไหน)|(ส่งผล|กระทบ).{0,20}(เรื่องไหน)(มากที่สุด)?")
 PLAIN_QS = ["ตอนนี้ส่วนไหนของเรื่องนี้ที่หนักใจที่สุดครับ", "อยากเล่าเพิ่มตรงไหน เล่าได้เลยนะครับ ผมฟังอยู่"]
 
 
@@ -1046,7 +1067,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(DIAGNOSE_PARTS), "reply_parts": list(DIAGNOSE_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
-                "topic": draft.get("topic"), "model_name": f"v71-issues+{prov}", "model_version": "diagnose-rule"}
+                "topic": draft.get("topic"), "model_name": f"v72-issues+{prov}", "model_version": "diagnose-rule"}
     if OFFTOPIC_RE.search(last) and not FEEL_HINT_RE.search(last):  # v55 ขอเรื่องนอกหน้าที่ -> ไม่ให้ LLM แต่งร้าน/คำตอบการบ้าน
         parts = list(OFFTOPIC_PARTS) if OFFTOPIC_PARTS[0] not in said_ai else [OFFTOPIC_AGAIN]
         if known:
@@ -1054,7 +1075,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "off_topic",
-                "topic": draft.get("topic"), "model_name": f"v71-issues+{prov}", "model_version": "offtopic-rule"}
+                "topic": draft.get("topic"), "model_name": f"v72-issues+{prov}", "model_version": "offtopic-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -1062,7 +1083,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v71-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v72-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -1136,6 +1157,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     parts = plain_question(parts, history)  # v71
     parts = no_known_time_q(parts, history)  # v71
     parts = one_question(parts)  # v71
+    parts = [finish_choice_q(p) for p in parts]  # v72
     parts = keep_safety(parts, draft)
     parts = third_party_line(parts, history, got)  # v71
     parts = abuse_follow_line(parts, history, got)  # v71
@@ -1150,4 +1172,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v71-issues+{prov}", "model_version": model}
+            "model_name": f"v72-issues+{prov}", "model_version": model}

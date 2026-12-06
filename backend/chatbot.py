@@ -45,7 +45,7 @@ LAYOUT_LIMITS = {
     "one_long": (1, MAX_LONG_CHARS),
 }
 # เลขเวอร์ชันของแชทบอท ใช้ตรวจว่าเครื่องเรารันโค้ดชุดล่าสุดจริง (ขึ้นในเทอร์มินัลตอนเปิดเซิร์ฟเวอร์ และใน /api/health)
-CHATBOT_BUILD = "v71-issues"
+CHATBOT_BUILD = "v72-issues"
 
 # ---------------------------------------------------------------------
 # คลังความรู้ต่อหัวข้อ
@@ -1997,14 +1997,14 @@ def _build_reply(history: list[dict], sentiment: str, used_replies: set | None =
 
     advice = is_advice_request(last)
     short = len(last_l) <= 12
-    _bye = any(w in last_l.replace("ระบาย", "") for w in GOODBYE_WORDS)
+    _bye = any(w in last_l.replace("ระบาย", "").replace("สบาย", "") for w in GOODBYE_WORDS)
     if not advice and not short and len(last_l) <= (40 if _bye else 30) and any(w in last_l for w in THANKS_WORDS) \
             and not re.search(r"แต่|ยัง|ไม่|\?|ทำไม|เพราะ", last_l):
         short = True  # v51 ขอบคุณ + คำปิดท้ายสั้นๆ ("ขอบคุณนะ จะลองดู") -> ตอบรับคำขอบคุณ
     # v56 "ขอระบาย" มีคำว่า "บาย" ซ่อนอยู่ -> ตัด "ระบาย" ออกก่อนดูคำลา
     if not advice and STOP_CHAT_RE.search(last_l.strip()):
         return {"reply_text": STOP_CHAT_REPLY, "topic": None, "intent": "goodbye", "is_crisis": False}  # v56
-    if not advice and not short and len(last_l) <= 25 and any(w in last_l.replace("ระบาย", "") for w in GOODBYE_WORDS) \
+    if not advice and not short and len(last_l) <= 25 and any(w in last_l.replace("ระบาย", "").replace("สบาย", "") for w in GOODBYE_WORDS) \
             and not re.search(r"แต่|ยัง|เพราะ|\?|ทำไม|ไม่", last_l):
         short = True  # v56 คำลาที่ยาวกว่า 12 ตัว ("ไว้คุยกันใหม่นะ" "ไปนอนแล้วนะครับ")
 
@@ -2014,11 +2014,11 @@ def _build_reply(history: list[dict], sentiment: str, used_replies: set | None =
     # เจตนาพิเศษ: ทักทาย / ขอบคุณ / ตอบสั้นไม่รู้จะพูดอะไร (ข้อความสั้น และไม่ได้ขอคำแนะนำ)
     if not advice and short:
         if any(w in last_l for w in THANKS_WORDS):
-            if any(w in last_l.replace("ระบาย", "") for w in GOODBYE_WORDS):  # v71 ขอบคุณ + ลา -> ลา ไม่ถามความรู้สึกต่อ
+            if any(w in last_l.replace("ระบาย", "").replace("สบาย", "") for w in GOODBYE_WORDS):  # v71 ขอบคุณ + ลา -> ลา ไม่ถามความรู้สึกต่อ
                 return {"reply_text": _pick(GOODBYE_REPLIES, used_text), "topic": None, "intent": "goodbye",
                         "is_crisis": False}
             return {"reply_text": _pick(THANKS_REPLIES, used_text), "topic": None, "intent": "thanks", "is_crisis": False}
-        if any(w in last_l.replace("ระบาย", "") for w in GOODBYE_WORDS):
+        if any(w in last_l.replace("ระบาย", "").replace("สบาย", "") for w in GOODBYE_WORDS):
             return {"reply_text": _pick(GOODBYE_REPLIES, used_text), "topic": None, "intent": "goodbye", "is_crisis": False}
         if any(last_l.startswith(w.strip()) for w in GREETING_WORDS):
             return {"reply_text": _pick(GREETING_REPLIES, used_text), "topic": None, "intent": "greeting", "is_crisis": False}
