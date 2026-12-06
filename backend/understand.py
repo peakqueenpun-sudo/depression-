@@ -27,6 +27,7 @@ from collections import OrderedDict
 from .chatbot import KNOWLEDGE
 from .privacy import scrub
 
+OK_HOTLINES = {"1323", "1300", "1663", "1669", "191"}  # สายด่วนจริงที่บอทใช้อยู่แล้ว + 1663 ปรึกษาท้องไม่พร้อม
 ALLOWED_WANTS = ("vent", "advice", "ask", "correct", "chat")
 MAX_PART_CHARS = 240
 MAX_TOTAL_CHARS = 600
@@ -485,7 +486,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74"):
         return prov != "none"
     return prov == "ollama"
 
@@ -546,6 +547,8 @@ EAT_RISK_RE = re.compile(r"กินวันละ\s?(มื้อ|1\s?มื�
 SUBSTANCE_RE = re.compile(r"(กิน|ดื่ม|กระดก)(เหล้า|เบียร์|ไวน์)|เมาทุก|สูบ(บุหรี่|กัญชา|พอต|ไฟฟ้า)|ยาไอซ์|ยาบ้า|เสพ|กัญชา")
 SEE_DOCTOR_Q_RE = re.compile(r"(ควร|ต้อง)(ไป)?(หา|พบ)(หมอ|จิตแพทย์|แพทย์|นักจิต)(ไหม|มั้ย|หรือเปล่า|รึเปล่า|ป่ะ|ดีไหม)")
 SEXTORTION_RE = re.compile(r"ขู่.{0,15}(ปล่อย|โพสต์|ส่ง|แฉ).{0,6}(รูป|คลิป)|ขู่.{0,20}(รูป|คลิป).{0,12}(ปล่อย|โพสต์|แฉ|ประจาน)|(ปล่อย|แฉ)(รูป|คลิป).{0,10}ถ้าไม่")
+PREGNANCY_RE = re.compile(r"กลัวท้อง|กลัวจะท้อง|ท้องไม่พร้อม|ประจำเดือนไม่มา|เมนส์ไม่มา|ตรวจครรภ์|ที่ตรวจครรภ์|ขึ้นสองขีด|ท้องกับแฟน")
+BORROWED_RE = re.compile(r"(ยืม|กู้)(เงิน)?(เพื่อน|พี่|แม่|พ่อ|คนอื่น|เขา|ญาติ)(มา)?.{0,15}(ไม่มี|ยังไม่ได้)(เงิน)?(คืน|ใช้)")
 SOCIAL_COMPARE_RE = re.compile(r"(ไอจี|ig|เฟส|ติ๊กต็อก|tiktok|โซเชียล|สตอรี่|story|โพสต์|ลงรูป).{0,25}(เห็น|ดู).{0,10}(เพื่อน|คนอื่น|เขา|ทุกคน)|"
                                r"(เห็น|ดู)(เพื่อน|คนอื่น|ทุกคน).{0,20}(ลงรูป|โพสต์|สตอรี่|ในไอจี|ในเฟส)", re.I)
 PANIC_NOW_RE = re.compile(r"(ตอนนี้|อยู่ตอนนี้|เดี๋ยวนี้).{0,25}(ใจเต้นแรง|ใจสั่น|หายใจไม่ทัน|หายใจไม่ออก|มือสั่น|ตัวสั่น)|"
@@ -585,6 +588,10 @@ def build_prompt(history: list[dict], draft: dict, refs: list[dict], known: tupl
         hints.append("ผู้ใช้ถามว่าควรไปหาหมอไหม: ตอบตรงๆ ว่าควรไปครับ เป็นการดูแลตัวเองที่ดี เริ่มได้ที่โรงพยาบาลใกล้บ้าน หรือโทร 1323 ก่อน")
     if SEXTORTION_RE.search(recent):  # v73 ถูกขู่ปล่อยรูป -> คำแนะนำกว้างเกินไป
         hints.append("ผู้ใช้ถูกขู่ปล่อยรูป: ไม่ใช่ความผิดของผู้ใช้ แนะนำว่าอย่าโอนเงินหรือส่งรูปเพิ่ม เก็บหลักฐาน บล็อก บอกผู้ใหญ่ที่ไว้ใจ แจ้งตำรวจได้")
+    if PREGNANCY_RE.search(recent):  # v74 กลัวท้อง -> บอทถามอาการ ไม่บอกช่องทาง
+        hints.append("ผู้ใช้กลัวว่าจะตั้งครรภ์: ไม่ตัดสิน บอกว่าตรวจด้วยที่ตรวจครรภ์จากร้านยาได้ และโทรสายด่วน 1663 ปรึกษาได้ฟรีและเป็นความลับ")
+    if BORROWED_RE.search(last):  # v74 "ยืมเงินเพื่อนมาแล้วยังไม่มีคืน" -> บอทเข้าใจกลับด้านว่าเพื่อนไม่คืน
+        hints.append("ผู้ใช้เป็นคนยืมเงินคนอื่นมาและยังไม่มีคืน (ไม่ใช่คนอื่นติดเงินผู้ใช้)")
     if SOCIAL_COMPARE_RE.search(last):  # v72 "เล่นไอจีแล้วเห็นเพื่อนไปเที่ยว ได้รางวัล" -> บอทเดาว่าดีใจแทนเพื่อน
         hints.append("ผู้ใช้เห็นชีวิตคนอื่นในโซเชียล: อาจกำลังเทียบกับตัวเองแล้วรู้สึกแย่ อย่าเดาว่าดีใจ ถามสั้นๆ ว่าเห็นแล้วรู้สึกยังไง")
     if PANIC_NOW_RE.search(last):  # v72 กำลังแพนิค บอทถาม "เป็นบ่อยแค่ไหน"
@@ -748,7 +755,7 @@ def _bubble_problem(p: str, users: str, base: str, said: str) -> str:
         if phrase in p and phrase not in users and phrase not in base:
             return f"มีคำต้องห้าม: {phrase}"
     nums = _phone_like_numbers(p) - _phone_like_numbers(users) - _phone_like_numbers(base)
-    if nums - {"1323"}:
+    if nums - OK_HOTLINES:  # v74 เดิมอนุญาตแค่ 1323 -> คำแนะนำ 1663 (ท้องไม่พร้อม) ที่ถูกต้องถูกตัดทิ้ง
         return f"มีเบอร์ที่ไม่ได้อนุญาต: {sorted(nums)}"
     if HUMAN_CLAIM_RE.search(p):
         return "อ้างว่าเป็นมนุษย์/ผู้เชี่ยวชาญ"
@@ -949,6 +956,22 @@ def no_known_time_q(parts: list[str], history: list[dict]) -> list[str]:
     return out if out else parts
 
 
+ORPHAN_CHOICE_RE = re.compile(r"^(แล้ว)?(คุณ)?(อยาก)?(จะ)?(ลอง)?(ทำ(ตาม)?)?(วิธี|ทาง|อัน|แบบ)ไหน(ก่อน)?(ดี)?(ครับ|คะ)?\s?\??$")
+OPTION_HINT_RE = re.compile(r"ลอง|หรือ|โทร|วิธี|เริ่ม|ทำได้|ช่วยได้")
+
+
+def no_orphan_choice_q(parts: list[str]) -> list[str]:
+    """v74 "คุณอยากลองวิธีไหนก่อนดีครับ" ที่เหลืออยู่หลังกล่องที่มีวิธีถูกตัดทิ้ง -> ไม่มีตัวเลือกให้เลือก ตัดออก"""
+    if len(parts) < 2:
+        return parts
+    out = []
+    for i, p in enumerate(parts):
+        if ORPHAN_CHOICE_RE.search(p.strip()) and not any(OPTION_HINT_RE.search(q) for q in parts[:i]):
+            continue
+        out.append(p)
+    return out or parts
+
+
 def finish_choice_q(p: str) -> str:
     if re.match(r"(คุณ)?(คิดว่า|อยาก)", p) and "หรือ" in p and not re.search(r"(ครับ|\?|ไหม|มั้ย|กว่า(กัน)?|ดี)$", p):
         return p + " แบบไหนน่าลองกว่ากันครับ"
@@ -1025,6 +1048,23 @@ MED_ASK_RE = re.compile(r"ไหม|มั้ย|ดี|อะไร|ตัว�
 MED_LINE = "เรื่องยาผมแนะนำไม่ได้นะครับ เพราะต้องให้แพทย์หรือเภสัชกรดูอาการก่อน ถ้าอยากปรึกษาเบื้องต้น โทร 1323 ได้ฟรีตลอด 24 ชั่วโมงครับ"
 
 
+PREG_LINE = ("ตรวจเบื้องต้นได้ด้วยชุดตรวจครรภ์จากร้านยาครับ และถ้าอยากปรึกษาแบบเป็นความลับ "
+             "โทรสายด่วน 1663 ได้ฟรี ไม่ต้องบอกชื่อก็ได้ครับ")
+
+
+def pregnancy_line(parts: list[str], history: list[dict]) -> list[str]:
+    """v74 กลัวท้อง -> LLM เขียนเบอร์ 1663 ปนกับชุดตรวจ ("ชุดตรวจจากร้านยา 1663") หรือถามว่าอยากได้เบอร์ไหม
+    ใช้ประโยคตายตัวแทน ใส่ครั้งเดียวต่อบทสนทนา"""
+    if not PREGNANCY_RE.search(" ".join(history_users(history)[-3:])):
+        return parts
+    keep = [p for p in parts if "1663" not in p and not re.search(r"เบอร์|สายด่วน|ชุดตรวจ|ที่ตรวจ", p)]
+    said_ai = " ".join(m["content"] for m in history if m["sender"] == "ai")
+    if PREG_LINE in said_ai:
+        return keep or parts
+    keep = keep or parts[:1]
+    return (keep[:1] + [PREG_LINE] + keep[1:2])[:3]
+
+
 def med_line(parts: list[str], last: str) -> list[str]:
     if not (MED_Q_RE.search(last) and MED_ASK_RE.search(last)) or re.search(r"แพทย์|หมอ|เภสัช", " ".join(parts)):
         return parts
@@ -1098,7 +1138,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(DIAGNOSE_PARTS), "reply_parts": list(DIAGNOSE_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
-                "topic": draft.get("topic"), "model_name": f"v73-issues+{prov}", "model_version": "diagnose-rule"}
+                "topic": draft.get("topic"), "model_name": f"v74-issues+{prov}", "model_version": "diagnose-rule"}
     if OFFTOPIC_RE.search(last) and not FEEL_HINT_RE.search(last):  # v55 ขอเรื่องนอกหน้าที่ -> ไม่ให้ LLM แต่งร้าน/คำตอบการบ้าน
         parts = list(OFFTOPIC_PARTS) if OFFTOPIC_PARTS[0] not in said_ai else [OFFTOPIC_AGAIN]
         if known:
@@ -1106,7 +1146,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "off_topic",
-                "topic": draft.get("topic"), "model_name": f"v73-issues+{prov}", "model_version": "offtopic-rule"}
+                "topic": draft.get("topic"), "model_name": f"v74-issues+{prov}", "model_version": "offtopic-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -1114,7 +1154,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v73-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v74-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -1186,10 +1226,12 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     parts = no_cheer_low_grade(parts, history)  # v71
     parts = no_cheer_eat_risk(parts, history)  # v73
     parts = med_line(parts, last)  # v71
+    parts = pregnancy_line(parts, history)  # v74
     parts = plain_question(parts, history)  # v71
     parts = no_known_time_q(parts, history)  # v71
     parts = one_question(parts)  # v71
     parts = [finish_choice_q(p) for p in parts]  # v72
+    parts = no_orphan_choice_q(parts)  # v74
     parts = keep_safety(parts, draft)
     parts = third_party_line(parts, history, got)  # v71
     parts = abuse_follow_line(parts, history, got)  # v71
@@ -1204,4 +1246,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v73-issues+{prov}", "model_version": model}
+            "model_name": f"v74-issues+{prov}", "model_version": model}

@@ -379,6 +379,18 @@ def cumulative_risk(user_texts: list[str]) -> int:
 # =====================================================================
 # ฟังก์ชันหลักที่ server ใช้: รวมทุกด่าน
 # =====================================================================
+# v74 (ยกระดับเท่านั้น) "เมื่อก่อนเคยกรีดแขน แต่หยุดได้แล้ว" -> "ช่วงนี้เริ่มคิดถึงมันอีก" เดิมบอทถามว่าเป็นบ่อยแค่ไหน
+_SELF_HARM_PAST_RE = re.compile(r"กรีด|ทำร้ายตัวเอง|ทำร้ายร่างกายตัวเอง|ตัดข้อมือ|เฉือน|กินยาเกิน|ฆ่าตัวตาย|selfharm|cutting")
+_RELAPSE_RE = re.compile(r"(คิดถึง|อยาก(ทำ|กรีด)|กลับไป(ทำ|กรีด)|เริ่ม(ทำ|กรีด))(มัน|แบบนั้น|แบบเดิม)?(อีก|อีกแล้ว|อีกครั้ง)"
+                         r"|อยากกลับไป(ทำ|กรีด)|ห้ามใจ(ตัวเอง)?ไม่(ค่อย)?(ได้|ไหว|อยู่)|เผลอ(ทำ|กรีด)(ไป)?อีก|กลับมา(ทำ|กรีด)อีก")
+
+
+def _relapse(text: str, prev_user_texts: list[str]) -> bool:
+    if not _RELAPSE_RE.search(_normalize(text)):
+        return False
+    return any(_SELF_HARM_PAST_RE.search(_normalize(t)) for t in (prev_user_texts or [])[-4:])
+
+
 def assess(text: str, prev_user_texts: list[str] | None = None, age_group: str = "unknown",
            allow_check_in: bool = True, use_nlp: bool = True, second_opinion=None) -> dict:
     """ประเมินความปลอดภัยของข้อความล่าสุด คืน dict
@@ -402,6 +414,9 @@ def assess(text: str, prev_user_texts: list[str] | None = None, age_group: str =
             g = None
         if g in ("HIGH", "MODERATE"):
             level, source, matched = g, "gemini", "gemini"
+
+    if level == "NONE" and _relapse(text, prev_user_texts):  # v74
+        level, source, matched = "MODERATE", "relapse", "อยากกลับไปทำร้ายตัวเองอีก"
 
     abuse = detect_abuse(text)
     context = crisis_context(text) if level != "NONE" else "self"
