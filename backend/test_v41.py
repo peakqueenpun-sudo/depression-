@@ -13,6 +13,7 @@ import os
 
 os.environ["RAG_MODE"] = "v39"
 os.environ["EMBED_PROVIDER"] = "none"
+os.environ["CHAT_MODE"] = "v46"  # v47: ทดสอบเส้นทางเลือก/เกลาคำตอบแบบ v41 (โหมด v47 มี test_v47 แยก)
 os.environ.pop("LLM_TOPIC", None)
 os.environ.pop("LLM_COVERAGE", None)
 os.environ.pop("LLM_POLISH", None)

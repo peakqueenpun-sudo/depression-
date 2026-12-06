@@ -412,7 +412,11 @@ def reply_to_chat(history: list[dict], sentiment: str, safety: dict | None = Non
     # ด่านที่ 3 ของการจับหัวข้อ: ส่งตัวช่วยของ Gemini ไปให้ chatbot ใช้ "เฉพาะตอนที่ keyword + NLP ไม่มั่นใจ"
     # v39: ใช้เฉพาะเส้นทางแบบ v38 (RAG_MODE=v38) ส่วน v39 ให้ RAG + LLM ช่วยเฉพาะตอนระบบกฎไม่มั่นใจแทน
     classifier = classify_topic_with_gemini if prov in ("gemini", "claude", "openrouter") and not v39 and sentiment != "crisis" else None
-    if v39 and prov in ("gemini", "claude", "openrouter", "ollama") and sentiment != "crisis" and os.environ.get("LLM_TOPIC", "1") != "0":
+    from . import understand
+    v47 = understand.enabled(prov)
+    if v47:
+        classifier = None  # v47 การเรียก LLM ครั้งเดียวเลือกหัวข้อให้ด้วย ไม่ต้องเรียกแยกอีกรอบ
+    elif v39 and prov in ("gemini", "claude", "openrouter", "ollama") and sentiment != "crisis" and os.environ.get("LLM_TOPIC", "1") != "0":
         from .select_adapt import topic_classifier
         classifier = topic_classifier(prov)  # v40: LLM ช่วยเลือกหัวข้อ (จากรายการที่มีเท่านั้น) เฉพาะตอน keyword + NLP ไม่มั่นใจ
     draft = build_reply(history, sentiment, used_replies, classifier, safety)
@@ -444,6 +448,11 @@ def reply_to_chat(history: list[dict], sentiment: str, safety: dict | None = Non
                 meta.update(topic=item["topic"], topic_source="counsel")  # ระบบกฎไม่แน่ใจหัวข้อ แต่คลังจับสถานการณ์ได้
             return finish({**result, **meta, "reply_text": "\n\n".join(c["parts"]), "reply_parts": c["parts"],
                            "model_name": "counsel-bank", "model_version": "v43"})
+    # v47 เข้าใจเรื่อง (แยกประเด็น) + เขียนคำตอบ ในการเรียก LLM ครั้งเดียว (วิกฤต/ทักทาย/ขอบคุณ ไม่ส่ง)
+    if v47 and understand.should_use(draft, history):
+        got = understand.reply(history, draft, sentiment, meta, result, prov)
+        if got:
+            return finish(got)
     # v19 คำตอบจากคลังบทสนทนา / คุยเล่น / ถามเช็กคำกำกวม: ใช้ตามที่เขียนไว้ ไม่ให้ Gemini แต่งใหม่
     if draft["is_crisis"] or draft.get("layout") == "dialogue" or prov == "none":
         return finish(result)

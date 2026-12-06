@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+*.db
+.env
+tools/cache/
+ollama_gate_key.txt

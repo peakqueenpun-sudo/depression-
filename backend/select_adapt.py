@@ -12,7 +12,9 @@ import json
 import os
 import re
 import time
+import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from . import rag_engine
@@ -278,6 +280,9 @@ def build_prompt(history: list[dict], cands: list[dict], intent: str | None) -> 
             "ตัวเลือกคำตอบ (คั่นกล่องด้วย / ):\n" + "\n".join(lines))
 
 
+CALL_LOG: list = []  # สถิติการเรียก Ollama (ใช้วัดความเร็ว)
+
+
 def ollama_headers() -> dict:
     """header ของทุกคำขอไป Ollama: ถ้าตั้ง OLLAMA_KEY (ใช้ตอน Render เรียก Ollama บนคอมผ่าน ollama_gate.py) จะแนบรหัสลับไปด้วย"""
     h = {"content-type": "application/json", "user-agent": "jaidee-server"}
@@ -287,32 +292,84 @@ def ollama_headers() -> dict:
     return h
 
 
-def call_ollama_json(system: str, prompt: str, temperature: float = TEMPERATURE, timeout: float | None = None) -> dict:
-    base = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
-    body = json.dumps({"model": os.environ.get("OLLAMA_MODEL", "gemma4:26b"),
-                       "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-                       "stream": False, "format": "json", "think": False, "keep_alive": "30m",
-                       "options": {"temperature": temperature, "num_ctx": int(os.environ.get("OLLAMA_NUM_CTX", "4096"))}}).encode("utf-8")
-    req = urllib.request.Request(f"{base}/api/chat", data=body, method="POST", headers=ollama_headers())
-    t = timeout or float(os.environ.get("OLLAMA_TIMEOUT", "90"))
-    try:
-        with urllib.request.urlopen(req, timeout=t) as r:
-            return json.loads(json.loads(r.read().decode("utf-8"))["message"]["content"])
-    except urllib.error.HTTPError as err:
-        if err.code != 400:
+_conns = threading.local()  # v47 เก็บการเชื่อมต่อไว้ใช้ซ้ำ (ผ่าน tunnel https ไม่ต้องจับมือ TLS ใหม่ทุกข้อความ ประหยัด ~0.3-1 วินาที)
+_NO_THINK: set = set()      # โมเดลที่ไม่รับพารามิเตอร์ think (จำไว้ จะได้ไม่ต้องโดน 400 แล้วส่งซ้ำทุกครั้ง)
+
+
+def _post_json(url: str, payload: dict, timeout: float) -> dict:
+    """POST JSON แบบใช้การเชื่อมต่อเดิมซ้ำ (keep-alive) ต่อเธรด ถ้าการเชื่อมต่อเก่าหลุดจะต่อใหม่ให้ 1 ครั้ง"""
+    import http.client
+    u = urllib.parse.urlsplit(url)
+    key = (u.scheme, u.netloc)
+    body = json.dumps(payload).encode("utf-8")
+    path = (u.path or "/") + (f"?{u.query}" if u.query else "")
+    for attempt in (0, 1):
+        pool = getattr(_conns, "pool", None)
+        if pool is None:
+            pool = _conns.pool = {}
+        conn = pool.get(key)
+        if conn is None:
+            cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+            conn = pool[key] = cls(u.netloc, timeout=timeout)
+        conn.timeout = timeout
+        if conn.sock is not None:
+            conn.sock.settimeout(timeout)
+        try:
+            conn.request("POST", path, body=body, headers={**ollama_headers(), "connection": "keep-alive"})
+            r = conn.getresponse()
+            data = r.read()
+        except (http.client.RemoteDisconnected, http.client.CannotSendRequest, http.client.ResponseNotReady,
+                ConnectionError, BrokenPipeError) as err:
+            conn.close()
+            pool.pop(key, None)
+            if attempt:
+                raise
+            print(f"การเชื่อมต่อ Ollama เดิมหลุด ({type(err).__name__}) ต่อใหม่")
+            continue
+        except Exception:
+            conn.close()
+            pool.pop(key, None)
             raise
-        # โมเดลรุ่นเก่า (เช่น gemma2) บาง Ollama ไม่รับ "think" -> ลองใหม่โดยไม่ส่ง
-        req = urllib.request.Request(f"{base}/api/chat", data=json.dumps({k: v for k, v in json.loads(body).items() if k != "think"}).encode("utf-8"),
-                                     method="POST", headers=ollama_headers())
-        with urllib.request.urlopen(req, timeout=t) as r:
-            return json.loads(json.loads(r.read().decode("utf-8"))["message"]["content"])
+        if r.status >= 400:
+            raise urllib.error.HTTPError(url, r.status, data[:200].decode("utf-8", "replace"), r.headers, None)
+        return json.loads(data.decode("utf-8"))
+    raise RuntimeError("unreachable")
+
+
+def call_ollama_json(system: str, prompt: str, temperature: float = TEMPERATURE, timeout: float | None = None,
+                     num_predict: int | None = None) -> dict:
+    base = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
+    model = os.environ.get("OLLAMA_MODEL", "gemma2:latest")
+    # v47 num_ctx 2048: gemma2 ลงการ์ดจอ 8 GB ได้ทั้งตัว (4096 ล้นไปใช้ CPU บางส่วน ช้าลง ~30-50%)
+    opts = {"temperature": temperature, "num_ctx": int(os.environ.get("OLLAMA_NUM_CTX", "2048"))}
+    if num_predict:
+        opts["num_predict"] = num_predict  # เพดานความยาวคำตอบ กันโมเดลพูดยาวจนช้า
+    payload = {"model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+               "stream": False, "format": "json", "keep_alive": os.environ.get("OLLAMA_KEEP_ALIVE", "2h"), "options": opts}
+    if model not in _NO_THINK and not model.startswith("gemma2"):
+        payload["think"] = False
+    t = timeout or float(os.environ.get("OLLAMA_TIMEOUT", "90"))
+    t0 = time.perf_counter()
+    try:
+        res = _post_json(f"{base}/api/chat", payload, t)
+    except urllib.error.HTTPError as err:
+        if err.code != 400 or "think" not in payload:
+            raise
+        _NO_THINK.add(model)  # โมเดลรุ่นเก่าบางตัวไม่รับ "think" -> จำไว้แล้วลองใหม่โดยไม่ส่ง
+        payload.pop("think")
+        res = _post_json(f"{base}/api/chat", payload, t)
+    CALL_LOG.append({"ms": round((time.perf_counter() - t0) * 1000), "in": res.get("prompt_eval_count"), "out": res.get("eval_count"),
+                     "load_ms": round((res.get("load_duration") or 0) / 1e6), "pe_ms": round((res.get("prompt_eval_duration") or 0) / 1e6),
+                     "gen_ms": round((res.get("eval_duration") or 0) / 1e6), "sys": system[:30]})
+    del CALL_LOG[:-50]
+    return json.loads(res["message"]["content"])
 
 
 def ollama_startup_check() -> None:
     """ตอนเปิดเซิร์ฟเวอร์ (LLM_PROVIDER=ollama): เช็กว่า Ollama เปิดอยู่และมีโมเดลไหม แล้วโหลดโมเดลเข้าการ์ดจอไว้ก่อน
     ผู้ใช้คนแรกจะได้ไม่ต้องรอโหลดโมเดล ทำในเธรดแยก ไม่ทำให้เซิร์ฟเวอร์เปิดช้า"""
     base = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
-    model = os.environ.get("OLLAMA_MODEL", "gemma4:26b")
+    model = os.environ.get("OLLAMA_MODEL", "gemma2:latest")
     try:
         with urllib.request.urlopen(urllib.request.Request(f"{base}/api/tags", headers=ollama_headers()), timeout=10) as r:
             names = {m.get("name") for m in json.loads(r.read().decode("utf-8")).get("models", [])}
@@ -327,7 +384,8 @@ def ollama_startup_check() -> None:
         print(f"⚠️ ไม่พบโมเดล {model} ใน Ollama — รัน: ollama pull {model}  (ตอนนี้มี: {', '.join(sorted(n for n in names if n)) or '-'})")
         return
     try:
-        body = json.dumps({"model": model, "messages": [], "keep_alive": "30m"}).encode("utf-8")
+        body = json.dumps({"model": model, "messages": [], "keep_alive": os.environ.get("OLLAMA_KEEP_ALIVE", "2h"),
+                           "options": {"num_ctx": int(os.environ.get("OLLAMA_NUM_CTX", "2048"))}}).encode("utf-8")
         req = urllib.request.Request(f"{base}/api/chat", data=body, method="POST", headers=ollama_headers())
         with urllib.request.urlopen(req, timeout=120) as r:
             r.read()
@@ -336,9 +394,10 @@ def ollama_startup_check() -> None:
         print(f"⚠️ โหลดโมเดล {model} ไม่สำเร็จ ({type(err).__name__}: {err}) — แชทจะใช้ระบบกฎไปก่อน")
 
 
-def call_llm_json(prov: str, system: str, prompt: str, temperature: float = TEMPERATURE) -> dict:
+def call_llm_json(prov: str, system: str, prompt: str, temperature: float = TEMPERATURE,
+                  num_predict: int | None = None, timeout: float | None = None) -> dict:
     if prov == "ollama":
-        return call_ollama_json(system, prompt, temperature=temperature)
+        return call_ollama_json(system, prompt, temperature=temperature, timeout=timeout, num_predict=num_predict)
     from .ai import _call_gemini
     text = _call_gemini(system, [{"role": "user", "parts": [{"text": prompt}]}], max_tokens=2048,
                         temperature=temperature, timeout=int(os.environ.get("GEMINI_TIMEOUT", "20")))
@@ -431,6 +490,6 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     out_meta = {**meta, "route": "rag_select", "choice": ch["id"], "conf_reason": why_conf}  # v41 บันทึกเหตุผลฉบับเต็ม (เช่น |topic_pool)
     if ch["id"] != "draft" and ch.get("topic") in KNOWLEDGE and (draft.get("topic") is None or (conf or 0) < CONF_SURE):
         out_meta["topic"], out_meta["topic_source"] = ch["topic"], "rag"  # RAG เข้าใจเรื่องที่กฎจับไม่ได้
-    model = os.environ.get("OLLAMA_MODEL", "gemma4:26b") if prov == "ollama" else _model()
+    model = os.environ.get("OLLAMA_MODEL", "gemma2:latest") if prov == "ollama" else _model()
     return {**out_meta, "reply_text": "\n\n".join(parts), "reply_parts": parts,
             "model_name": f"rule-based+{prov}-select", "model_version": model}

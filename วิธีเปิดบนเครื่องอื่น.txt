@@ -1,0 +1,23 @@
+ใจดี v43 (PSYNEST) วิธีเปิดบนเครื่องอื่น
+==========================================
+
+1) ติดตั้ง Python 3.10 ขึ้นไป (python.org) ตอนติดตั้งติ๊ก "Add Python to PATH"
+   ไม่ต้องติดตั้งไลบรารีเพิ่ม (ใช้แค่ของที่มากับ Python)
+
+2) แตก zip นี้ เข้าไปในโฟลเดอร์ jaidee-server-v43 แล้วเปิด PowerShell / Terminal ที่โฟลเดอร์นั้น
+
+3) สั่ง
+       python -X utf8 app.py
+   แล้วเปิดเบราว์เซอร์ไปที่  http://localhost:4000
+   (ครั้งแรกจะสร้างฐานข้อมูลใหม่ depression_app.db ให้เอง ต้องสมัครสมาชิกใหม่)
+
+4) ไม่บังคับ: ให้ค้นหาแม่นขึ้นด้วย bge-m3
+   - ติดตั้ง Ollama (ollama.com) แล้วสั่ง   ollama pull bge-m3
+   - คัดลอก env.example เป็นไฟล์ชื่อ .env แล้วแก้บรรทัด   EMBED_PROVIDER=ollama
+   ถ้าไม่ทำ แอปก็ใช้งานได้ปกติ (ค้นด้วยคำอย่างเดียว)
+
+5) ไม่บังคับ: ใช้ Gemini ช่วยตอบ ใส่ GEMINI_API_KEY ใน .env (ดู README หัวข้อ v42)
+
+เช็กว่าเป็นรุ่นนี้: เปิด http://localhost:4000/api/health ต้องเห็น "chatbot_build": "v43-counsel"
+ทดสอบคลังบทให้คำปรึกษา:  python -X utf8 -m backend.test_counsel
+รายละเอียดคลัง 10 หัวข้อ: README.md หัวข้อ v43 และ backend/counsel_data/counsel_bank.md
