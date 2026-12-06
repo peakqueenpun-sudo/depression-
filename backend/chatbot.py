@@ -45,7 +45,7 @@ LAYOUT_LIMITS = {
     "one_long": (1, MAX_LONG_CHARS),
 }
 # เลขเวอร์ชันของแชทบอท ใช้ตรวจว่าเครื่องเรารันโค้ดชุดล่าสุดจริง (ขึ้นในเทอร์มินัลตอนเปิดเซิร์ฟเวอร์ และใน /api/health)
-CHATBOT_BUILD = "v56-issues"
+CHATBOT_BUILD = "v57-issues"
 
 # ---------------------------------------------------------------------
 # คลังความรู้ต่อหัวข้อ
@@ -1279,6 +1279,13 @@ GOODBYE_REPLIES = [
 GREETING_WORDS = ["สวัสดี", "หวัดดี", "ดีครับ", "ดีค่ะ", "hello", "hi ", "ไง ", "เฮ้"]
 THANKS_WORDS = ["ขอบคุณ", "ขอบใจ", "thanks", "thank you"]
 EMPTY_WORDS = ["ไม่รู้", "ไม่มี", "ไม่แน่ใจ", "ก็ไม่รู้", "ไม่รู้จะพูดยังไง"]
+# v57 คำเสริมท้าย/คำเติม: ตัดคำว่างกับคำพวกนี้ออกแล้วต้องไม่เหลืออะไร ถึงนับว่า "ตอบว่างๆ"
+# (เดิม "ไม่มีความสุข" "ไม่มีที่ไป" มี "ไม่มี" อยู่ข้างใน เลยได้คำตอบชวนเล่าแบบว่างๆ แทนที่จะได้รับฟัง)
+EMPTY_FILLER_RE = re.compile(r"ไม่รู้จะพูดยังไง|ก็ไม่รู้|ไม่รู้|ไม่มี|ไม่แน่ใจ|อะไร|เหมือนกัน|หรอก|เลย|ดิ|สิ|อ่ะ|อะ|นะ|ครับ|คับ|ค่ะ|คะ|ว่ะ|ก็|เว้ย|\s|\.")
+
+
+def is_empty_reply(text: str) -> bool:
+    return len(EMPTY_FILLER_RE.sub("", text)) <= 1
 
 GREETING_REPLIES = [
     "สวัสดีครับ ยินดีที่ได้คุยกันนะครับ วันนี้เป็นยังไงบ้าง มีเรื่องอะไรอยากเล่าให้ฟังไหมครับ?",
@@ -2011,7 +2018,8 @@ def _build_reply(history: list[dict], sentiment: str, used_replies: set | None =
             return {"reply_text": _pick(GOODBYE_REPLIES, used_text), "topic": None, "intent": "goodbye", "is_crisis": False}
         if any(last_l.startswith(w.strip()) for w in GREETING_WORDS):
             return {"reply_text": _pick(GREETING_REPLIES, used_text), "topic": None, "intent": "greeting", "is_crisis": False}
-        if (any(w in last_l for w in EMPTY_WORDS) and not any(_keyword_score(t, last_l) for t in KNOWLEDGE)
+        if (any(w in last_l for w in EMPTY_WORDS) and is_empty_reply(last_l)
+                and not any(_keyword_score(t, last_l) for t in KNOWLEDGE)
                 and not encourage_mod.detect(last)):  # v32 ตอบสั้นแบบ "ไม่รู้ดิ" ให้ encourage ตอบแทน (มีขั้นบันได)
             return {"reply_text": _pick(EMPTY_REPLIES, used_text), "topic": None, "intent": "empty", "is_crisis": False}
 
