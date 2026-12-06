@@ -258,6 +258,9 @@ def _migrate_existing_db(conn) -> None:
     # v37 ผู้ดูแลรีเซ็ตรหัสให้ -> ผู้ใช้ต้องตั้งรหัสใหม่ตอนเข้าสู่ระบบ
     if "must_change_password" not in existing_columns:
         conn.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")
+    # v64 รหัสกู้คืน (เก็บแค่ hash) ใช้ตั้งรหัสผ่านใหม่เองได้โดยไม่ต้องส่งอีเมล
+    if "recovery_hash" not in existing_columns:
+        conn.execute("ALTER TABLE users ADD COLUMN recovery_hash TEXT")
     # v14: ข้อมูล guardrail ใน log
     log_cols = {row["name"] for row in conn.execute("PRAGMA table_info(chat_analytics_logs)").fetchall()}
     for col in ("crisis_source", "crisis_context", "age_group", "guardrail_reasons_json"):

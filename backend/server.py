@@ -106,12 +106,13 @@ def h_register(conn, user_id, params, body):
 
     new_user_id = uuid.uuid4().hex
     ts = now_iso()
+    recovery_code, recovery_hash = password_reset.new_recovery_code()  # v64 ใช้ตั้งรหัสใหม่เองตอนลืมรหัสผ่าน
     conn.execute(
         """
-        INSERT INTO users (user_id, display_name, email, password_hash, birth_date, gender, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO users (user_id, display_name, email, password_hash, birth_date, gender, created_at, updated_at, recovery_hash)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (new_user_id, display_name, email, hash_password(password), birth_date, gender, ts, ts),
+        (new_user_id, display_name, email, hash_password(password), birth_date, gender, ts, ts, recovery_hash),
     )
     conn.execute(
         "INSERT INTO notification_preferences (user_id, updated_at) VALUES (?, ?)",
@@ -139,7 +140,8 @@ def h_register(conn, user_id, params, body):
     conn.commit()
     user = row(conn.execute("SELECT user_id, display_name, email, birth_date, gender, is_anonymous, research_consent FROM users WHERE user_id = ?", (new_user_id,)).fetchone())
     user["is_anonymous"] = bool(user["is_anonymous"])
-    return {"token": token, "user": user}
+    user["has_recovery_code"] = True
+    return {"token": token, "user": user, "recovery_code": recovery_code}
 
 
 def _session_days(body: dict) -> int:
@@ -154,7 +156,7 @@ def h_login(conn, user_id, params, body):
         raise ApiError(400, "กรุณากรอกอีเมลและรหัสผ่าน")
 
     user = row(conn.execute(
-        "SELECT user_id, display_name, email, password_hash, is_anonymous, must_change_password FROM users WHERE email = ? AND deleted_at IS NULL",
+        "SELECT user_id, display_name, email, password_hash, is_anonymous, must_change_password, recovery_hash FROM users WHERE email = ? AND deleted_at IS NULL",
         (email,),
     ).fetchone())
 
@@ -167,7 +169,7 @@ def h_login(conn, user_id, params, body):
     return {
         "token": token,
         "user": {"user_id": user["user_id"], "display_name": user["display_name"], "email": user["email"], "is_anonymous": bool(user["is_anonymous"]),
-                 "must_change_password": bool(user["must_change_password"])},
+                 "must_change_password": bool(user["must_change_password"]), "has_recovery_code": bool(user["recovery_hash"])},
     }
 
 
@@ -196,6 +198,14 @@ def h_change_password(conn, user_id, params, body):
     return {"ok": True, "token": token, "message": "เปลี่ยนรหัสผ่านแล้ว"}
 
 
+def h_recover(conn, user_id, params, body):
+    return _reset_call(password_reset.recover_with_code, conn, body.get("email") or "", body.get("code") or "", body.get("password") or "")
+
+
+def h_new_recovery_code(conn, user_id, params, body):
+    return _reset_call(password_reset.regenerate_code, conn, user_id, body.get("current_password") or "")
+
+
 def h_admin_reset_password(conn, user_id, params, body):
     return _reset_call(password_reset.admin_reset, conn, body.get("email") or "")
 
@@ -208,7 +218,8 @@ def h_get_me(conn, user_id, params, body):
     user = row(conn.execute(
         """
         SELECT user_id, display_name, email, birth_date, gender, is_anonymous,
-               emergency_contact_name, emergency_contact_phone, created_at, research_consent, age_band, must_change_password
+               emergency_contact_name, emergency_contact_phone, created_at, research_consent, age_band, must_change_password,
+               recovery_hash IS NOT NULL AS has_recovery_code
         FROM users WHERE user_id = ? AND deleted_at IS NULL
         """,
         (user_id,),
@@ -217,6 +228,7 @@ def h_get_me(conn, user_id, params, body):
         raise ApiError(404, "ไม่พบผู้ใช้")
     user["is_anonymous"] = bool(user["is_anonymous"])
     user["must_change_password"] = bool(user["must_change_password"])
+    user["has_recovery_code"] = bool(user["has_recovery_code"])
     return user
 
 
@@ -837,6 +849,8 @@ ROUTES = [
     ("POST", r"^/api/auth/login$", h_login, False, 200),
     ("POST", r"^/api/auth/forgot$", h_forgot, False, 200),
     ("POST", r"^/api/auth/reset$", h_reset, False, 200),
+    ("POST", r"^/api/auth/recover$", h_recover, False, 200),
+    ("POST", r"^/api/auth/recovery-code$", h_new_recovery_code, True, 200),
     ("POST", r"^/api/auth/change-password$", h_change_password, True, 200),
     ("POST", r"^/api/admin/reset-password$", h_admin_reset_password, "admin", 200),
     ("GET", r"^/api/users/me$", h_get_me, True, 200),

@@ -26,9 +26,15 @@ from datetime import datetime, timezone
 
 USER_COLS = ("user_id", "display_name", "email", "password_hash", "birth_date", "gender", "emergency_contact_name",
              "emergency_contact_phone", "is_active", "is_anonymous", "created_at", "updated_at", "deleted_at",
-             "research_consent", "age_band", "guardian_ack", "must_change_password")
+             "research_consent", "age_band", "guardian_ack", "must_change_password", "recovery_hash")
+NEW_COLS = ("recovery_hash",)  # v64 คอลัมน์ที่ตาราง Supabase รุ่น v63 ยังไม่มี
 PAGE = 1000
-_state = {"status": "not-started", "users": 0}
+_state = {"status": "not-started", "users": 0, "old_cols": False}
+
+
+def _cols() -> tuple:
+    """คอลัมน์ที่ส่งไป Supabase ได้ (ถ้ายังไม่ได้รัน SQL v64 ข้ามคอลัมน์ใหม่ไปก่อน แอปไม่พัง)"""
+    return tuple(c for c in USER_COLS if not (_state["old_cols"] and c in NEW_COLS))
 
 
 class StoreError(Exception):
@@ -58,6 +64,8 @@ def enabled() -> bool:
 def mode() -> str:
     if not configured():
         return "local"
+    if _state["status"] == "ok" and _state["old_cols"]:
+        return "supabase-old-tables (รัน supabase_accounts.sql อีกครั้ง)"
     return {"ok": "supabase", "no-tables": "supabase-no-tables (รัน supabase_accounts.sql)",
             "error": "supabase-error"}.get(_state["status"], "supabase-starting")
 
@@ -94,10 +102,11 @@ def push_user(conn, user_id: str) -> None:
     """ส่งข้อมูลบัญชีทั้งแถว (upsert) ล้มเหลว -> StoreError (ผู้เรียกตัดสินใจว่าจะยกเลิกหรือแค่บันทึก log)"""
     if not enabled():
         return
-    r = conn.execute(f"SELECT {', '.join(USER_COLS)} FROM users WHERE user_id = ?", (user_id,)).fetchone()
+    cols = _cols()
+    r = conn.execute(f"SELECT {', '.join(cols)} FROM users WHERE user_id = ?", (user_id,)).fetchone()
     if not r:
         return
-    _request("POST", "app_users?on_conflict=user_id", {c: r[c] for c in USER_COLS},
+    _request("POST", "app_users?on_conflict=user_id", {c: r[c] for c in cols},
              prefer="resolution=merge-duplicates,return=minimal")
 
 
@@ -171,14 +180,22 @@ def restore(conn) -> dict:
         print("⚠️ ดึงบัญชีจาก Supabase ไม่ได้: " + ("ยังไม่ได้สร้างตาราง (รัน supabase_accounts.sql ใน Supabase -> SQL Editor)"
                                                  if missing else f"{err.status} {err.message[:120]}"))
         return {"status": _state["status"]}
-    cols = ", ".join(USER_COLS)
-    marks = ", ".join("?" for _ in USER_COLS)
-    updates = ", ".join(f"{c} = excluded.{c}" for c in USER_COLS if c != "user_id")
+    try:  # v64 ตารางรุ่น v63 ยังไม่มีคอลัมน์ recovery_hash
+        _request("GET", "app_users?select=" + ",".join(NEW_COLS) + "&limit=1")
+        _state["old_cols"] = False
+    except StoreError as err:
+        _state["old_cols"] = True
+        print("⚠️ ตาราง app_users บน Supabase ยังเป็นรุ่นเก่า รัน supabase_accounts.sql อีกครั้ง "
+              f"(ระหว่างนี้รหัสกู้คืนจะหายตอนรีสตาร์ต): {err.status} {err.message[:80]}")
+    use = _cols()
+    cols = ", ".join(use)
+    marks = ", ".join("?" for _ in use)
+    updates = ", ".join(f"{c} = excluded.{c}" for c in use if c != "user_id")
     ok_users, skipped = set(), 0
     for u in users:
         try:
             conn.execute(f"INSERT INTO users ({cols}) VALUES ({marks}) ON CONFLICT(user_id) DO UPDATE SET {updates}",
-                         tuple(u.get(c) for c in USER_COLS))
+                         tuple(u.get(c) for c in use))
             conn.execute("INSERT OR IGNORE INTO notification_preferences (user_id, updated_at) VALUES (?, ?)",
                          (u["user_id"], u.get("updated_at") or u.get("created_at")))
             ok_users.add(u["user_id"])

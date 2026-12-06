@@ -9,6 +9,9 @@
          APP_BASE_URL    ลิงก์แอป เช่น https://ชื่อแอป.onrender.com (ถ้าไม่ตั้ง ใช้ RENDER_EXTERNAL_URL ที่ Render ใส่ให้เอง)
      - ถ้ายังไม่ได้ตั้ง หน้าลืมรหัสจะบอกให้ติดต่อผู้ดูแลแทน
   2) ผู้ดูแลรีเซ็ตให้ในหน้า /admin ได้รหัสชั่วคราว ผู้ใช้ต้องเปลี่ยนรหัสใหม่ทันทีที่เข้าสู่ระบบ
+  3) v64 รหัสกู้คืน (ไม่ต้องใช้อีเมล/Brevo): ได้ตอนสมัคร ผู้ใช้จดเก็บไว้ ลืมรหัสผ่านก็ใช้อีเมล + รหัสกู้คืน
+     ตั้งรหัสใหม่ได้เอง ใช้แล้วได้รหัสกู้คืนชุดใหม่ทันที (ชุดเก่าใช้ไม่ได้) สร้างชุดใหม่ได้ในหน้าตั้งค่า
+     เก็บแค่ hash แบบ PBKDF2 เหมือนรหัสผ่าน ลองผิดได้ไม่เกิน 5 ครั้งต่ออีเมลต่อชั่วโมง
 
 ความปลอดภัย
   - ลิงก์ใช้ได้ครั้งเดียว หมดอายุใน 30 นาที เก็บแค่ค่า hash ของ token ในฐานข้อมูล
@@ -38,6 +41,11 @@ _global: list[float] = []
 _lock = threading.Lock()
 # ตัวอักษรของรหัสชั่วคราว (ตัด 0 O 1 l I ออกเพราะอ่านสับสน)
 _TEMP_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+# v64 รหัสกู้คืน 12 ตัว (ตัวใหญ่+ตัวเลข ตัด 0 O 1 I ออก) แสดงเป็น XXXX-XXXX-XXXX
+_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+CODE_LEN = 12
+RECOVER_PER_EMAIL_PER_HOUR = 5
+_recover_tries: dict[str, list[float]] = {}
 
 
 class ResetError(Exception):
@@ -81,9 +89,21 @@ def check_password(password: str) -> None:
         raise ResetError(400, "รหัสผ่านยาวเกินไป")
 
 
-def _set_password(conn, user_id: str, password: str, must_change: bool) -> None:
+def new_recovery_code() -> tuple[str, str]:
+    """คืน (รหัสที่แสดงให้ผู้ใช้, hash ที่เก็บ)"""
+    raw = "".join(secrets.choice(_CODE_ALPHABET) for _ in range(CODE_LEN))
+    return "-".join(raw[i:i + 4] for i in range(0, CODE_LEN, 4)), hash_password(raw)
+
+
+def _norm_code(code: str) -> str:
+    return "".join(ch for ch in (code or "").upper() if ch.isalnum())
+
+
+def _set_password(conn, user_id: str, password: str, must_change: bool, recovery_hash: str | None = None) -> None:
     conn.execute("UPDATE users SET password_hash = ?, must_change_password = ?, updated_at = ? WHERE user_id = ?",
                  (hash_password(password), int(must_change), now_iso(), user_id))
+    if recovery_hash:
+        conn.execute("UPDATE users SET recovery_hash = ? WHERE user_id = ?", (recovery_hash, user_id))
     conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
     ts = now_iso()
     conn.execute("UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL", (ts, user_id))
@@ -167,6 +187,59 @@ def complete_reset(conn, token: str, password: str) -> dict:
     _set_password(conn, r["user_id"], password, False)
     conn.commit()
     return {"ok": True, "message": "ตั้งรหัสผ่านใหม่แล้ว เข้าสู่ระบบด้วยรหัสใหม่ได้เลย"}
+
+
+# ---------------------------------------------------------------------
+# 3) v64 รหัสกู้คืน
+# ---------------------------------------------------------------------
+def _recover_rate_ok(email: str) -> bool:
+    now = time.time()
+    with _lock:
+        _global[:] = [t for t in _global if now - t < 3600]
+        lst = [t for t in _recover_tries.get(email, []) if now - t < 3600]
+        _recover_tries[email] = lst
+        if len(lst) >= RECOVER_PER_EMAIL_PER_HOUR or len(_global) >= GLOBAL_PER_HOUR:
+            return False
+        lst.append(now)
+        _global.append(now)
+        return True
+
+
+def recover_with_code(conn, email: str, code: str, password: str) -> dict:
+    """อีเมล + รหัสกู้คืนถูก -> ตั้งรหัสผ่านใหม่ ออกจากระบบทุกเครื่อง และได้รหัสกู้คืนชุดใหม่"""
+    email = (email or "").strip().lower()
+    check_password(password)
+    if not _recover_rate_ok(email):
+        raise ResetError(429, "ลองผิดหลายครั้งเกินไป รอ 1 ชั่วโมงแล้วลองใหม่ หรือติดต่อผู้ดูแลให้รีเซ็ตรหัสผ่านให้")
+    user = conn.execute("SELECT user_id, recovery_hash FROM users WHERE email = ? AND deleted_at IS NULL", (email,)).fetchone()
+    raw = _norm_code(code)
+    if not user or not user["recovery_hash"] or len(raw) != CODE_LEN or not verify_password(raw, user["recovery_hash"]):
+        raise ResetError(400, "อีเมลหรือรหัสกู้คืนไม่ถูกต้อง")
+    shown, new_hash = new_recovery_code()
+    _set_password(conn, user["user_id"], password, False, new_hash)
+    conn.commit()
+    with _lock:
+        _recover_tries.pop(email, None)
+    print("🔑 ผู้ใช้ตั้งรหัสผ่านใหม่ด้วยรหัสกู้คืน 1 บัญชี")
+    return {"ok": True, "recovery_code": shown,
+            "message": "ตั้งรหัสผ่านใหม่แล้ว รหัสกู้คืนชุดเดิมใช้ไม่ได้แล้ว จดรหัสกู้คืนชุดใหม่ด้านล่างเก็บไว้"}
+
+
+def regenerate_code(conn, user_id: str, current: str) -> dict:
+    """ผู้ใช้ที่ล็อกอินอยู่สร้างรหัสกู้คืนชุดใหม่ (ต้องใส่รหัสผ่านปัจจุบัน)"""
+    r = conn.execute("SELECT password_hash FROM users WHERE user_id = ?", (user_id,)).fetchone()
+    if not r or not verify_password(current or "", r["password_hash"]):
+        raise ResetError(400, "รหัสผ่านปัจจุบันไม่ถูกต้อง")
+    shown, new_hash = new_recovery_code()
+    conn.execute("UPDATE users SET recovery_hash = ?, updated_at = ? WHERE user_id = ?", (new_hash, now_iso(), user_id))
+    try:
+        account_store.push_user(conn, user_id)
+    except account_store.StoreError as err:
+        conn.rollback()
+        print(f"⚠️ สร้างรหัสกู้คืนไม่สำเร็จ บันทึกไป Supabase ไม่ได้: {err.status} {err.message[:120]}")
+        raise ResetError(503, "ระบบบันทึกขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้ง") from None
+    conn.commit()
+    return {"ok": True, "recovery_code": shown, "message": "สร้างรหัสกู้คืนชุดใหม่แล้ว ชุดเดิมใช้ไม่ได้แล้ว"}
 
 
 # ---------------------------------------------------------------------

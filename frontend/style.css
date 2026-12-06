@@ -345,6 +345,10 @@ textarea { width: 100%; font-family: inherit; font-size: 1rem; padding: 0.7rem; 
 
 /* v37 หน้ายินยอม (บังคับยินยอม + บอกทางออก) / ลืมรหัสผ่าน / ต้อนรับก่อนทำ 9Q */
 .consent-exit { text-align: center; font-size: 0.85rem; color: var(--ink-soft); margin: 0.9rem 0 0; }
+/* v64 รหัสกู้คืน */
+.recovery-box { border: 2px dashed var(--accent); border-radius: 12px; padding: 1rem; margin: 0.5rem 0; }
+.recovery-code { font-family: ui-monospace, Consolas, monospace; font-size: 1.5rem; font-weight: 700; letter-spacing: 0.08em; text-align: center; margin: 0.6rem 0; user-select: all; word-break: break-all; }
+.recovery-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; justify-content: center; margin-bottom: 0.6rem; }
 .notice-box { background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 10px; padding: 0.85rem 1rem; color: var(--ink); font-size: 0.92rem; line-height: 1.6; margin: 0 0 1rem; }
 .welcome-9q { margin-bottom: 1.25rem; }
 .result-next { border: 2px solid var(--accent); }

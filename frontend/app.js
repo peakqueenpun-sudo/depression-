@@ -238,6 +238,7 @@ function render() {
     forgot: renderForgot,
     reset: renderReset,
     changepw: renderChangePassword,
+    recoverycode: renderRecoveryCode,
     onboardsafety: renderOnboardSafety,
     dashboard: renderDashboard,
     assessment: renderAssessment,
@@ -380,27 +381,104 @@ function authCard(inner) {
   bindGlobalEvents();
 }
 
+// v64 รหัสกู้คืน: แสดงครั้งเดียว ให้ผู้ใช้คัดลอก/ดาวน์โหลดเก็บไว้ (เซิร์ฟเวอร์เก็บแค่ hash)
+function recoveryCodeHtml(code) {
+  return `<div class="recovery-box">
+      <p style="margin-top:0"><strong>รหัสกู้คืนของคุณ</strong> ใช้ตั้งรหัสผ่านใหม่เองตอนลืมรหัสผ่าน</p>
+      <p class="recovery-code" id="recovery-code">${escapeHtml(code)}</p>
+      <div class="recovery-actions">
+        <button class="btn btn-secondary" type="button" id="recovery-copy">📋 คัดลอก</button>
+        <button class="btn btn-secondary" type="button" id="recovery-save">💾 บันทึกเป็นไฟล์</button>
+      </div>
+      <p class="subtitle" style="font-size:0.85rem;margin-bottom:0">จดหรือแคปหน้าจอเก็บไว้ในที่ปลอดภัย ระบบจะไม่แสดงรหัสนี้อีก และไม่ให้ใครดู
+        ถ้าทำหาย สร้างชุดใหม่ได้ในหน้าตั้งค่า</p>
+    </div>`;
+}
+function bindRecoveryButtons(code, email) {
+  const copy = app.querySelector("#recovery-copy"), save = app.querySelector("#recovery-save");
+  if (copy) copy.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(code); showToast("คัดลอกรหัสกู้คืนแล้ว", 1500); }
+    catch (e) { showToast("คัดลอกไม่ได้ ให้จดหรือแคปหน้าจอแทน", 2000); }
+  });
+  if (save) save.addEventListener("click", () => {
+    const text = `PSYNEST รหัสกู้คืน\nอีเมล: ${email || ""}\nรหัสกู้คืน: ${code}\n\nใช้ที่หน้า "ลืมรหัสผ่าน" เพื่อตั้งรหัสผ่านใหม่ เก็บไว้ในที่ปลอดภัย ห้ามให้ใครดู\n`;
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = "psynest-recovery-code.txt";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+}
+
+// v64 หลังสมัคร: ต้องยืนยันว่าเก็บรหัสกู้คืนแล้วก่อนไปต่อ
+function renderRecoveryCode() {
+  const code = state.recoveryCode;
+  if (!code) return afterAuth();
+  authCard(`
+    <h1>เก็บรหัสกู้คืนไว้ก่อนนะครับ</h1>
+    <p class="subtitle">ถ้าวันหนึ่งลืมรหัสผ่าน ใช้อีเมลกับรหัสนี้ตั้งรหัสผ่านใหม่ได้เองทันที</p>
+    ${recoveryCodeHtml(code)}
+    <label class="checkbox-row" style="display:flex;gap:0.5rem;align-items:flex-start;margin:1rem 0">
+      <input type="checkbox" id="recovery-ack" /> <span>ฉันจด/บันทึกรหัสกู้คืนเก็บไว้แล้ว</span>
+    </label>
+    <button class="btn btn-block" type="button" id="recovery-continue" disabled>ไปต่อ</button>`);
+  bindRecoveryButtons(code, state.user && state.user.email);
+  const ack = app.querySelector("#recovery-ack"), go = app.querySelector("#recovery-continue");
+  ack.addEventListener("change", () => { go.disabled = !ack.checked; });
+  go.addEventListener("click", async () => { state.recoveryCode = null; await afterAuth(); });
+}
+
 function renderForgot() {
   authCard(`
     <h1>ลืมรหัสผ่าน</h1>
-    <p class="subtitle">กรอกอีเมลที่ใช้สมัคร เราจะส่งลิงก์ตั้งรหัสใหม่ไปให้</p>
-    <form id="forgot-form">
-      <div class="field"><label for="forgot-email">อีเมล</label><input id="forgot-email" type="email" name="email" required autocomplete="email" /></div>
+    <p class="subtitle">ใช้อีเมลที่สมัคร กับ<strong>รหัสกู้คืน</strong>ที่ได้ตอนสมัคร (รูปแบบ XXXX-XXXX-XXXX) ตั้งรหัสผ่านใหม่ได้เลย</p>
+    <form id="recover-form" method="post" action="#">
+      <div class="field"><label for="recover-email">อีเมล</label><input id="recover-email" type="email" name="email" required autocomplete="username" inputmode="email" /></div>
+      <div class="field"><label for="recover-code">รหัสกู้คืน</label><input id="recover-code" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" maxlength="20" /></div>
+      ${newPasswordFields()}
       <p class="error-text" id="form-error" hidden></p>
-      <button class="btn btn-block" type="submit">ส่งลิงก์ตั้งรหัสใหม่</button>
+      <button class="btn btn-block" type="submit">ตั้งรหัสผ่านใหม่</button>
     </form>
-    <div class="notice-box" id="forgot-done" role="status" hidden></div>
-    <p class="subtitle" style="font-size:0.85rem;margin-top:1rem">ไม่ได้รับอีเมล หรือจำอีเมลไม่ได้? ติดต่อผู้พัฒนาโครงงานหรือครูที่ปรึกษา ให้รีเซ็ตรหัสผ่านให้ได้</p>
+    <div id="recover-done" hidden></div>
+    <details style="margin-top:1rem">
+      <summary>ไม่มีรหัสกู้คืน / ทำหาย</summary>
+      <p class="subtitle" style="font-size:0.88rem">ติดต่อผู้พัฒนาโครงงานหรือครูที่ปรึกษา ให้รีเซ็ตรหัสผ่านให้ จะได้รหัสชั่วคราวไปเข้าสู่ระบบ แล้วตั้งรหัสใหม่เอง</p>
+      <form id="forgot-form">
+        <p class="subtitle" style="font-size:0.88rem;margin-bottom:0.4rem">หรือขอลิงก์ตั้งรหัสใหม่ทางอีเมล (ใช้ได้ถ้าผู้พัฒนาเปิดระบบส่งอีเมลไว้)</p>
+        <div class="field"><label for="forgot-email">อีเมล</label><input id="forgot-email" type="email" name="email" required autocomplete="email" /></div>
+        <button class="btn btn-secondary btn-block" type="submit">ส่งลิงก์ทางอีเมล</button>
+      </form>
+      <div class="notice-box" id="forgot-done" role="status" hidden></div>
+    </details>
     <p class="link-row"><a href="#" data-nav="login">← กลับไปหน้าเข้าสู่ระบบ</a></p>`);
+  app.querySelector("#recover-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector("button[type=submit]"), err = app.querySelector("#form-error"), done = app.querySelector("#recover-done");
+    err.hidden = true;
+    try {
+      const email = app.querySelector("#recover-email").value.trim();
+      const password = readNewPassword();
+      btn.disabled = true; btn.textContent = "กำลังบันทึก...";
+      const data = await api("POST", "/auth/recover", { email, code: app.querySelector("#recover-code").value, password });
+      e.target.hidden = true;
+      done.innerHTML = `<div class="notice-box" role="status">${escapeHtml(data.message)}</div>${recoveryCodeHtml(data.recovery_code)}
+        <a class="btn btn-block" href="#" data-nav="login" style="margin-top:1rem">ไปหน้าเข้าสู่ระบบ</a>`;
+      done.hidden = false;
+      bindRecoveryButtons(data.recovery_code, email);
+      bindGlobalEvents();
+    } catch (ex) {
+      err.textContent = ex.message; err.hidden = false; btn.disabled = false; btn.textContent = "ตั้งรหัสผ่านใหม่";
+    }
+  });
   app.querySelector("#forgot-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const btn = e.target.querySelector("button"), err = app.querySelector("#form-error"), done = app.querySelector("#forgot-done");
-    err.hidden = true; btn.disabled = true; btn.textContent = "กำลังส่ง...";
+    const btn = e.target.querySelector("button"), done = app.querySelector("#forgot-done");
+    btn.disabled = true; btn.textContent = "กำลังส่ง...";
     try {
       const data = await api("POST", "/auth/forgot", { email: new FormData(e.target).get("email") });
       done.textContent = data.message; done.hidden = false; e.target.hidden = true;
     } catch (ex) {
-      err.textContent = ex.message; err.hidden = false; btn.disabled = false; btn.textContent = "ส่งลิงก์ตั้งรหัสใหม่";
+      done.textContent = ex.message; done.hidden = false; btn.disabled = false; btn.textContent = "ส่งลิงก์ทางอีเมล";
     }
   });
 }
@@ -514,6 +592,7 @@ function renderRegister() {
         ...(state.research || {}),
       });
       setAuth(data.token, data.user);
+      if (data.recovery_code) { state.recoveryCode = data.recovery_code; return navigate("recoverycode"); }
       await afterAuth();
     } catch (err) {
       errorEl.textContent = err.message;
@@ -1637,7 +1716,7 @@ function startTour() {
 // ---------------------------------------------------------------------
 async function renderSettings() {
   wrap(`<p class="subtitle">กำลังโหลด...</p>`);
-  const research = await api("GET", "/research/consent").catch(() => null);
+  const [research, me] = await Promise.all([api("GET", "/research/consent").catch(() => null), api("GET", "/users/me").catch(() => null)]);
 
   // v31 การแจ้งเตือนย้ายไปหน้าปฏิทิน (ตั้งแยก 9Q / บันทึก ได้ทุก 1 วัน - 4 สัปดาห์ และเพิ่มลงปฏิทินมือถือได้)
   wrap(`
@@ -1651,6 +1730,17 @@ async function renderSettings() {
     <div class="card">
       <a class="btn btn-secondary" href="#" data-nav="changepw">🔑 เปลี่ยนรหัสผ่าน</a>
     </div>
+    <div class="card" id="recovery-card">
+      <h2 style="margin-top:0">รหัสกู้คืน</h2>
+      <p class="subtitle" style="margin-top:0">${me && me.has_recovery_code ? "มีรหัสกู้คืนแล้ว ถ้าทำหายหรือไม่แน่ใจว่าเก็บไว้ที่ไหน สร้างชุดใหม่ได้ (ชุดเดิมจะใช้ไม่ได้)"
+        : "<strong>บัญชีนี้ยังไม่มีรหัสกู้คืน</strong> สร้างไว้เพื่อให้ตั้งรหัสผ่านใหม่เองได้ตอนลืมรหัสผ่าน"}</p>
+      <form id="recovery-form">
+        <div class="field"><label for="recovery-pw">รหัสผ่านปัจจุบัน</label><input id="recovery-pw" type="password" required autocomplete="current-password" /></div>
+        <p class="error-text" id="recovery-error" hidden></p>
+        <button class="btn btn-secondary" type="submit">🔐 สร้างรหัสกู้คืนชุดใหม่</button>
+      </form>
+      <div id="recovery-out" hidden></div>
+    </div>
     ${state.research && state.research.demo ? "" : `<h2>ความยินยอมให้เก็บข้อมูล</h2>
     <div class="card">
       <p class="subtitle" style="margin-top:0">ตอนนี้คุณ<strong>ยินยอม</strong>ให้เก็บข้อความแชทและผลประเมิน (ลบข้อมูลที่ระบุตัวตนออกแล้ว) เพื่อวัดผลโครงงาน การใช้งานแอปต้องให้ความยินยอมไว้</p>
@@ -1663,6 +1753,19 @@ async function renderSettings() {
       <p class="subtitle" style="font-size:0.82rem">ถ้าอยากให้ลบข้อมูลที่เก็บไปแล้ว ติดต่อผู้พัฒนาโครงงาน</p>
     </div>`}
   `);
+  // v64 สร้างรหัสกู้คืนชุดใหม่
+  app.querySelector("#recovery-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = app.querySelector("#recovery-error"), out = app.querySelector("#recovery-out");
+    err.hidden = true;
+    try {
+      const data = await api("POST", "/auth/recovery-code", { current_password: app.querySelector("#recovery-pw").value });
+      e.target.hidden = true;
+      out.innerHTML = recoveryCodeHtml(data.recovery_code); out.hidden = false;
+      bindRecoveryButtons(data.recovery_code, state.user && state.user.email);
+      if (state.user) setAuth(state.token, { ...state.user, has_recovery_code: true });
+    } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+  });
   // v37 ถอนความยินยอม = หยุดเก็บข้อมูลทันที + ออกจากระบบ (บัญชียังอยู่ กลับมายินยอมใหม่ได้)
   const box = app.querySelector("#withdraw-confirm");
   if (!box) return; // เวอร์ชันทดลอง
