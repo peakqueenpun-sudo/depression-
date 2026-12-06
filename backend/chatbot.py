@@ -45,7 +45,7 @@ LAYOUT_LIMITS = {
     "one_long": (1, MAX_LONG_CHARS),
 }
 # เลขเวอร์ชันของแชทบอท ใช้ตรวจว่าเครื่องเรารันโค้ดชุดล่าสุดจริง (ขึ้นในเทอร์มินัลตอนเปิดเซิร์ฟเวอร์ และใน /api/health)
-CHATBOT_BUILD = "v55-issues"
+CHATBOT_BUILD = "v56-issues"
 
 # ---------------------------------------------------------------------
 # คลังความรู้ต่อหัวข้อ
@@ -1266,7 +1266,12 @@ ADVICE_PATTERNS = [
     "ควรทำไง", "มีวิธี", "วิธีไหน", "ต้องทำอะไร", "จัดการยังไง", "จัดการไง", "ขอคำแนะนำ", "ขอวิธี", "เอายังไงดี",
     "ไงดี", "ยังไงดี", "แนวทาง", "บอกวิธี", "ให้คำแนะนำ",
 ]
-GOODBYE_WORDS = ["bye", "บาย", "ไว้คุยกันใหม่", "ไปก่อนนะ", "ไปละ", "ฝันดี", "แค่นี้ก่อน", "เดี๋ยวมาใหม่", "good night"]
+GOODBYE_WORDS = ["bye", "บาย", "ไว้คุยกันใหม่", "ไปก่อนนะ", "ไปละ", "ฝันดี", "แค่นี้ก่อน", "เดี๋ยวมาใหม่", "good night",
+                 "ไปนอนแล้ว", "ไปนอนก่อน", "ไปแล้วนะ", "พอก่อน", "ขอตัวก่อน"]  # v56
+# v56 ผู้ใช้บอกว่าไม่อยากคุยแล้ว -> ไม่ซักต่อ เคารพการตัดสินใจ เปิดประตูไว้ + บอกสายด่วนเบาๆ
+STOP_CHAT_RE = re.compile(r"^(ไม่อยากคุย|ไม่คุย|ไม่อยากพูด)(แล้ว|ต่อ|ละ)?\s?(นะ|ครับ|ค่ะ|คะ|อะ|อ่ะ)?$")
+STOP_CHAT_REPLY = ("ได้เลยครับ ไม่ต้องฝืนคุยนะครับ ถ้าอยากกลับมาเล่าเมื่อไหร่ ผมอยู่ตรงนี้เสมอ "
+                   "และถ้าช่วงไหนรู้สึกไม่ไหว โทรสายด่วนสุขภาพจิต 1323 ได้ตลอด 24 ชั่วโมงนะครับ")
 GOODBYE_REPLIES = [
     "ได้เลยครับ ขอบคุณที่แวะมาคุยกันนะ ถ้ามีอะไรอยากเล่าเมื่อไหร่ กลับมาหาผมได้เสมอครับ",
     "โอเคครับ ดูแลตัวเองด้วยนะ ถ้าอยากคุยอะไรอีกเมื่อไหร่ ผมอยู่ตรงนี้เสมอครับ",
@@ -1988,6 +1993,12 @@ def _build_reply(history: list[dict], sentiment: str, used_replies: set | None =
     if not advice and not short and len(last_l) <= 30 and any(w in last_l for w in THANKS_WORDS) \
             and not re.search(r"แต่|ยัง|ไม่|\?|ทำไม|เพราะ", last_l):
         short = True  # v51 ขอบคุณ + คำปิดท้ายสั้นๆ ("ขอบคุณนะ จะลองดู") -> ตอบรับคำขอบคุณ
+    # v56 "ขอระบาย" มีคำว่า "บาย" ซ่อนอยู่ -> ตัด "ระบาย" ออกก่อนดูคำลา
+    if not advice and STOP_CHAT_RE.search(last_l.strip()):
+        return {"reply_text": STOP_CHAT_REPLY, "topic": None, "intent": "goodbye", "is_crisis": False}  # v56
+    if not advice and not short and len(last_l) <= 25 and any(w in last_l.replace("ระบาย", "") for w in GOODBYE_WORDS) \
+            and not re.search(r"แต่|ยัง|เพราะ|\?|ทำไม|ไม่", last_l):
+        short = True  # v56 คำลาที่ยาวกว่า 12 ตัว ("ไว้คุยกันใหม่นะ" "ไปนอนแล้วนะครับ")
 
     # v23 ไม่ใช้คลังประโยคตายตัวแล้ว บอทอ่านเรื่องจากข้อความผู้ใช้แล้วประกอบคำตอบเอง (story.py)
     st = story_mod.understand(history)
@@ -1996,7 +2007,7 @@ def _build_reply(history: list[dict], sentiment: str, used_replies: set | None =
     if not advice and short:
         if any(w in last_l for w in THANKS_WORDS):
             return {"reply_text": _pick(THANKS_REPLIES, used_text), "topic": None, "intent": "thanks", "is_crisis": False}
-        if any(w in last_l for w in GOODBYE_WORDS):
+        if any(w in last_l.replace("ระบาย", "") for w in GOODBYE_WORDS):
             return {"reply_text": _pick(GOODBYE_REPLIES, used_text), "topic": None, "intent": "goodbye", "is_crisis": False}
         if any(last_l.startswith(w.strip()) for w in GREETING_WORDS):
             return {"reply_text": _pick(GREETING_REPLIES, used_text), "topic": None, "intent": "greeting", "is_crisis": False}
