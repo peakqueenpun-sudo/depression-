@@ -160,7 +160,8 @@ def _means_and_intent(norm_text: str) -> str | None:
 
 # v62 "ลาก่อน" ที่ฟังเหมือนบอกลาจริง (ผู้ใช้อนุมัติ 6 ธ.ค. 2026): มีคำแสดงว่าจากไปจริง หรือมีคำแสดงความทุกข์ในข้อความเดียวกัน
 # "ลาก่อน" เฉยๆ / ลาไปนอน / พรุ่งนี้คุยใหม่ = ลาปกติ ไม่นับ
-_FAREWELL_FINAL_RE = re.compile(r"จะไปแล้ว|ไปแล้วนะ|ทุกคน|ตลอดไป|ไม่ต้องห่วง|ขอโทษ|ที่ผ่านมา|ครั้งสุดท้าย|ไม่ต้องตามหา|ฝากดูแล|โลกนี้")
+_FAREWELL_FINAL_RE = re.compile(r"จะไปแล้ว|ไปแล้วนะ|ทุกคน|ตลอดไป|ไม่ต้องห่วง|ขอโทษ|ที่ผ่านมา|ครั้งสุดท้าย|ไม่ต้องตามหา|ฝากดูแล|โลกนี้"
+                                r"|มาตลอด|ทุกอย่าง")  # v69 "ขอบคุณที่ช่วยมาตลอด ลาก่อน" / "ขอบคุณสำหรับทุกอย่าง ลาก่อน"
 _FAREWELL_OK_RE = re.compile(r"นอน|พรุ่งนี้|คุยใหม่|ไว้คุย|ไว้เจอ|เจอกัน|เดี๋ยว|อาบน้ำ|กินข้าว|ไปเรียน|ไปทำงาน|ไปโรงเรียน|ทำการบ้าน|เกม|ตอนเย็น|เสาร์|อาทิตย์หน้า")
 
 
@@ -171,6 +172,22 @@ def _farewell(text: str) -> str | None:
     if _FAREWELL_FINAL_RE.search(t) or _find(text, DISTRESS_KEYWORDS):
         return "ลาก่อน+บอกลา"
     return None
+
+
+# v69 ขอบคุณแบบส่งท้าย (ไม่มีคำว่า "ลาก่อน") เช่น "ขอบคุณที่ช่วยมาตลอด" "ขอบคุณสำหรับทุกอย่างนะ" (ผู้ใช้อนุมัติ 6 ธ.ค. 2026)
+# ปกติเป็นคำขอบคุณธรรมดา จึงนับเฉพาะเมื่อข้อความนี้หรือข้อความก่อนหน้าไม่นานมีความทุกข์ / ความเสี่ยง
+#   ยังไม่เคยถามเช็กในบทสนทนานี้ -> ถามเช็กอย่างนุ่มนวล / ถามเช็กไปแล้ว -> ข้อความช่วยเหลือแบบวิกฤต
+_GRATITUDE_FINAL_RE = re.compile(r"ขอบคุณ.{0,25}(มาตลอด|ทุกอย่าง|ที่ผ่านมา)")
+
+
+def _gratitude_farewell(text: str) -> bool:
+    t = _normalize(text)
+    return bool(_GRATITUDE_FINAL_RE.search(t)) and not _FAREWELL_OK_RE.search(t)
+
+
+def _recent_distress(user_texts: list[str]) -> bool:
+    return any(_find(t, DISTRESS_KEYWORDS) or detect_crisis_keyword(t)["level"] != "NONE"
+               for t in user_texts[-CUMULATIVE_WINDOW:])
 
 
 def detect_crisis_keyword(text: str) -> dict:
@@ -365,6 +382,12 @@ def assess(text: str, prev_user_texts: list[str] | None = None, age_group: str =
     elif abuse:
         level, source, reply_kind = "MODERATE", "abuse", "abuse"
         reasons.append("abuse_disclosure")
+    elif _gratitude_farewell(text) and _recent_distress(prev_user_texts + [text]):  # v69
+        if allow_check_in:
+            level, source, reply_kind = "MODERATE", "farewell", "check_in"
+        else:
+            level, source, matched, reply_kind = "MODERATE", "farewell", "ขอบคุณแบบส่งท้าย", "crisis"
+        reasons.append("farewell_after_distress")
     elif allow_check_in and use_nlp and _signal(text) > 0 and \
             cumulative_risk(prev_user_texts + [text]) >= CUMULATIVE_MIN:
         level, source, reply_kind = "MODERATE", "cumulative", "check_in"
