@@ -280,6 +280,11 @@ def _symptom_only(what: str) -> bool:
     return not CAUSE_RE.search(rest) and not any(len(p) >= 2 and p in rest for p in PEOPLE)
 
 
+# v58 บอกว่าเป็นมานานแค่ไหน ("งานที่ทำมาสองเดือน" "เป็นมา 3 ปีแล้ว") = รายละเอียดของเรื่องเดิม ไม่ใช่เรื่องใหม่
+DURATION_RE = re.compile(r"(ทำ|เป็น|ผ่าน|คบ|อยู่)มา(แล้ว)?\s?(ได้)?\s?(\d+|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|หลาย|เกือบ)\s?"
+                         r"(วัน|อาทิตย์|สัปดาห์|เดือน|ปี)(แล้ว)?$")
+
+
 def ground_new(got: dict, history: list[dict], known: tuple | None) -> dict:
     """v49: เรื่องใหม่ที่ LLM ตอบมาต้องมาจากคำของผู้ใช้จริง (กัน LLM แต่งเรื่องตอนผู้ใช้แค่ขอวิธี)
     และถ้ามีเรื่องเดิมอยู่แล้ว อาการล้วนๆ อย่าง 'ร้องไห้ทั้งวัน' ไม่นับเป็นเรื่องใหม่"""
@@ -297,7 +302,7 @@ def ground_new(got: dict, history: list[dict], known: tuple | None) -> dict:
             bad = True  # คำส่วนใหญ่ไม่มีในข้อความผู้ใช้ = แต่งเพิ่ม
         elif REQUEST_ISSUE_RE.search(what) or REQUEST_ISSUE_RE.search(it.split("|", 1)[-1]) or META_ISSUE_RE.search(what) or ROLE_RE.search(what):
             bad = True  # คำขอ / พูดถึงบอท ไม่ใช่ปัญหา
-        elif later and (_symptom_only(what) or DETAIL_RE.search(what)):
+        elif later and (_symptom_only(what) or DETAIL_RE.search(what) or DURATION_RE.search(what)):
             bad = True  # อาการ/รายละเอียดของเรื่องเดิม
         else:
             bad = False
@@ -474,7 +479,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58"):
         return prov != "none"
     return prov == "ollama"
 
@@ -857,7 +862,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(DIAGNOSE_PARTS), "reply_parts": list(DIAGNOSE_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
-                "topic": draft.get("topic"), "model_name": f"v57-issues+{prov}", "model_version": "diagnose-rule"}
+                "topic": draft.get("topic"), "model_name": f"v58-issues+{prov}", "model_version": "diagnose-rule"}
     if OFFTOPIC_RE.search(last) and not FEEL_HINT_RE.search(last):  # v55 ขอเรื่องนอกหน้าที่ -> ไม่ให้ LLM แต่งร้าน/คำตอบการบ้าน
         parts = list(OFFTOPIC_PARTS) if OFFTOPIC_PARTS[0] not in said_ai else [OFFTOPIC_AGAIN]
         if known:
@@ -865,7 +870,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "off_topic",
-                "topic": draft.get("topic"), "model_name": f"v57-issues+{prov}", "model_version": "offtopic-rule"}
+                "topic": draft.get("topic"), "model_name": f"v58-issues+{prov}", "model_version": "offtopic-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -873,7 +878,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v57-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v58-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -954,4 +959,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v57-issues+{prov}", "model_version": model}
+            "model_name": f"v58-issues+{prov}", "model_version": model}
