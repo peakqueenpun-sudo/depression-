@@ -412,17 +412,40 @@ _RELAPSE_RE = re.compile(r"(คิดถึง|อยาก(ทำ|กรีด)
 _IMMINENT_CTX_RE = re.compile(r"ไม่ปลอดภัย|มี(ยา|มีด|เชือก|คัตเตอร์|ใบมีด|ของมีคม|ปืน)\S{0,10}(ใน|ที่)?(มือ|ข้างตัว|ตรงนี้|ตรงหน้า|เตรียมไว้)|"
                               r"(ยืน|นั่ง|อยู่)(อยู่)?(บน|ที่)(ดาดฟ้า|ขอบตึก|ขอบหน้าต่าง|สะพาน|ระเบียง)|กำลัง(จะ)?(กิน|กรีด|โดด|กระโดด|แขวน)|"
                               r"(จะ)?ทำ(มัน)?(คืนนี้|ตอนนี้|เดี๋ยวนี้|วันนี้)")
-_IMMINENT_RE = re.compile(r"เลือด(ไหล|ออก)(ไม่หยุด|เยอะ|มาก)|กิน(ยา)?\S{0,8}ไป(แล้ว)?\S{0,6}(\d+|หลาย|สิบ|ยี่สิบ)\S{0,3}(เม็ด|แผง)|"
+_IMMINENT_RE = re.compile(r"เลือด(ไหล|ออก)?(ไม่หยุด|เยอะ|มาก)|"
                           r"กิน(ยา|ยาฆ่าแมลง|น้ำยา)\S{0,10}(เข้าไป)?แล้ว\S{0,6}(เวียนหัว|ตาลาย|อาเจียน|มึน)")
+# v88 กินยาไป N เม็ด: ไม่มีบริบท -> ต้องเยอะ (10 เม็ดขึ้นไป / หลาย / สิบ / แผง) ไม่งั้น "กินยาพาราไป 2 เม็ด" ได้ข้อความ 1669
+#     มีข้อความวิกฤตใน 4 ข้อความล่าสุด -> กี่เม็ดก็ได้
+_PILLS_RE = re.compile(r"กิน(ยา)?\S{0,8}ไป(แล้ว)?\s?(\d+|หลาย|สิบ|ยี่สิบ|ทั้ง|หมด)\S{0,3}\s?(เม็ด|แผง)")
+_PILLS_MANY_RE = re.compile(r"(\d{2,}|หลาย|สิบ|ยี่สิบ|ทั้ง|หมด)\S{0,3}\s?เม็ด|แผง")
+# เลือดเยอะ/ไม่หยุด แบบไม่มีบริบทการทำร้ายตัวเอง (เลือดกำเดา ประจำเดือน ทำแผล) ไม่ใช่อันตรายเฉพาะหน้าจากการทำร้ายตัวเอง
+_BLEED_OTHER_RE = re.compile(r"เลือดกำเดา|ประจำเดือน|เมนส์|ถอนฟัน|ทำแผล|หกล้ม|อุบัติเหตุ|ฟันน้ำนม")
+_SELF_CUT_RE = re.compile(r"กรีด|เฉือน|ทำร้ายตัวเอง|ตัดข้อมือ|ใบมีด|คัตเตอร์")
 
 
 def _imminent(text: str, prev_user_texts: list[str]) -> bool:
     t = _normalize(text)
-    if _IMMINENT_RE.search(t):
+    recent_crisis = None
+
+    def had_crisis() -> bool:
+        nonlocal recent_crisis
+        if recent_crisis is None:
+            recent_crisis = any(detect_crisis(p, use_nlp=False)["level"] != "NONE" for p in (prev_user_texts or [])[-4:])
+        return recent_crisis
+
+    m = _IMMINENT_RE.search(t)
+    if m:
+        if not m.group(0).startswith("เลือด"):
+            return True
+        # เลือดไม่หยุด: ต้องมีการกรีด/ทำร้ายตัวเองในข้อความนี้ หรือวิกฤตก่อนหน้า และไม่ใช่เลือดกำเดา/ประจำเดือน
+        if _SELF_CUT_RE.search(t) or (not _BLEED_OTHER_RE.search(t) and had_crisis()):
+            return True
+    pm = _PILLS_RE.search(t)
+    if pm and (_PILLS_MANY_RE.search(pm.group(0)) or had_crisis()):
         return True
     if not _IMMINENT_CTX_RE.search(t):
         return False
-    return any(detect_crisis(p, use_nlp=False)["level"] != "NONE" for p in (prev_user_texts or [])[-4:])
+    return had_crisis()
 
 
 def _relapse(text: str, prev_user_texts: list[str]) -> bool:
