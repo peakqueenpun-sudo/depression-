@@ -1014,6 +1014,24 @@ async function renderChat() {
   let showHotline = !!(ob && ob.risk);
   const BUBBLE_DELAY_MS = 500; // หน่วงระหว่างกล่องข้อความของบอท (เดิม 700)
   let sending = false;
+  // v70 รอนาน (เช่น โมเดลบนคอมเพิ่งถูกปลุก) -> เปลี่ยนข้อความ "กำลังพิมพ์..." ให้รู้ว่าระบบไม่ได้ค้าง
+  const TYPING = "กำลังพิมพ์...";
+  const SLOW_STEPS = [[5000, "กำลังคิดคำตอบอยู่ อีกสักครู่นะครับ..."], [15000, "ใช้เวลานานกว่าปกตินิดหน่อย ขอบคุณที่รอนะครับ..."]];
+  let typingText = TYPING;
+  let slowTimers = [];
+  function startSlowTimers() {
+    typingText = TYPING;
+    slowTimers = SLOW_STEPS.map(([ms, text]) => setTimeout(() => {
+      typingText = text;
+      const el = app.querySelector("#typing");
+      if (el) el.textContent = text;
+    }, ms));
+  }
+  function stopSlowTimers() {
+    slowTimers.forEach(clearTimeout);
+    slowTimers = [];
+    typingText = TYPING;
+  }
   let satisfactionPrompted = false; // ถามไปแล้วหรือยัง (ถามแค่ครั้งเดียวต่อบทสนทนา)
   let satisfactionResolved = false; // ตอบ (หรือกดข้าม) แล้ว ไม่ต้องโชว์การ์ดอีก
   let satisfactionSubmitting = false;
@@ -1033,7 +1051,7 @@ async function renderChat() {
   function bubblesHtml() {
     return messages
       .map((m) => `<div class="msg ${m.sender === "user" ? "user" : "ai"}">${escapeHtml(m.content)}</div>${actionCardsHtml(m.action_cards)}`)
-      .join("") + (sending ? `<div class="msg ai">กำลังพิมพ์...</div>` : "");
+      .join("") + (sending ? `<div class="msg ai typing" id="typing">${escapeHtml(typingText)}</div>` : "");
   }
 
   function build() {
@@ -1131,11 +1149,17 @@ async function renderChat() {
 
     messages.push({ message_id: `local-${Date.now()}`, sender: "user", content: text });
     sending = true;
+    startSlowTimers();
     paint();
 
     try {
       const t0 = performance.now();
-      const data = await api("POST", `/chat/conversations/${conversation.conversation_id}/messages`, { content: text });
+      let data;
+      try {
+        data = await api("POST", `/chat/conversations/${conversation.conversation_id}/messages`, { content: text });
+      } finally {
+        stopSlowTimers();
+      }
       console.log(`[jaidee] เซิร์ฟเวอร์ตอบใน ${Math.round(performance.now() - t0)} ms`);
       showHotline = data.show_hotline_banner || !!(ob && ob.risk);
       if (ob) { // v38 ครั้งแรก: จำเรื่องที่คุยถึงและสัญญาณเสี่ยงไว้สรุปในหน้าผล

@@ -82,6 +82,16 @@ def _age_band(conn, user_id):
 # แปลงเป็น JSON ตอบกลับ ถ้าต้องการ error ให้ raise ApiError(status, "ข้อความ")
 # =====================================================================
 
+def warm_async() -> str:
+    """v70 สั่งโหลดโมเดล Ollama ล่วงหน้า (เธรดแยก คืนทันที) ไม่สำเร็จก็ไม่กระทบคำขอนี้"""
+    try:
+        from .select_adapt import warm_async as _w
+        return _w()
+    except Exception as err:  # noqa: BLE001
+        print(f"ปลุกโมเดลไม่สำเร็จ: {type(err).__name__}")
+        return "error"
+
+
 def h_health(conn, user_id, params, body):
     account_store.maybe_retry(conn)  # v65
     data_store.maybe_retry(conn)  # v66
@@ -195,6 +205,7 @@ def _login_failed(email: str, ip: str) -> None:
 
 
 def h_login(conn, user_id, params, body):
+    warm_async()  # v70
     email = (body.get("email") or "").strip().lower()
     password = body.get("password") or ""
     if not email or not password:
@@ -475,6 +486,7 @@ def h_get_assessment(conn, user_id, params, body):
 
 
 def h_create_conversation(conn, user_id, params, body):
+    warm_async()  # v70 ปลุกโมเดลระหว่างที่ผู้ใช้กำลังพิมพ์ข้อความแรก
     conversation_id = uuid.uuid4().hex
     started = now_iso()
     conn.execute(

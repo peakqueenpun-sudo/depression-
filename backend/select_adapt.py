@@ -461,6 +461,56 @@ def ollama_status() -> dict:
     return out
 
 
+# ---------------------------------------------------------------------
+# v70 ปลุกโมเดลล่วงหน้าตอนผู้ใช้เปิดหน้าแชต / ล็อกอิน
+#   วัดจริง (gemma4:e4b บนคอมเครื่องนี้): โมเดลอยู่ในการ์ดจอแล้ว ตอบ ~1 วินาที / ถูกปล่อยออกไปแล้ว ข้อความแรกรอ ~13.5 วินาที
+#   (gate เก็บโมเดลไว้ 6 ชม. หลังข้อความล่าสุด, ปิดเปิดคอม/sleep ก็หลุด)
+#   -> ตอนเปิดหน้าแชตสั่งโหลดโมเดลในเธรดแยก ระหว่างที่ผู้ใช้กำลังพิมพ์ข้อความแรก (ไม่ส่งข้อความผู้ใช้ไป แค่สั่งโหลด)
+#   ถ้าเพิ่งใช้ได้ไม่เกิน 5 นาที ไม่ต้องปลุก / ติดต่อไม่ได้ -> ใช้ตัวตัดวงจรของ v67 (ข้อความแรกไม่ต้องรอหมดเวลา)
+# ---------------------------------------------------------------------
+WARM_EVERY = 300
+_warm = {"at": 0.0, "busy": False}
+_warm_lock = threading.Lock()
+
+
+def _warm_run() -> None:
+    try:
+        model = os.environ.get("OLLAMA_MODEL", "gemma2:latest")
+        body = json.dumps({"model": model, "messages": [], "keep_alive": os.environ.get("OLLAMA_KEEP_ALIVE", "2h"),
+                           "options": {"num_ctx": int(os.environ.get("OLLAMA_NUM_CTX", "2048"))}}).encode("utf-8")
+        req = urllib.request.Request(f"{ollama_base()}/api/chat", data=body, method="POST", headers=ollama_headers())
+        t0 = time.perf_counter()
+        with urllib.request.urlopen(req, timeout=float(os.environ.get("OLLAMA_WARM_TIMEOUT", "60"))) as r:
+            r.read()
+        ms = round((time.perf_counter() - t0) * 1000)
+        if ms > 2000:
+            print(f"🔥 ปลุกโมเดล {model} ล่วงหน้าแล้ว ({ms} ms)")
+        _ollama.update(last_ok=time.time(), down_until=0.0, fails=0, last_error="")
+    except Exception as err:  # noqa: BLE001
+        if _outage(err):
+            _mark_down(err)
+    finally:
+        _warm["busy"] = False
+
+
+def warm_async() -> str:
+    """เรียกได้บ่อย คืนทันที: off / down / ready / warming"""
+    from .ai import llm_provider
+    if llm_provider() != "ollama" or os.environ.get("OLLAMA_WARM", "on").lower() == "off":
+        return "off"
+    now = time.time()
+    if now < _ollama["down_until"]:
+        return "down"
+    with _warm_lock:
+        if _warm["busy"]:
+            return "warming"
+        if now - _ollama["last_ok"] < WARM_EVERY or now - _warm["at"] < WARM_EVERY:
+            return "ready"
+        _warm.update(at=now, busy=True)
+    threading.Thread(target=_warm_run, daemon=True).start()
+    return "warming"
+
+
 def _call_gemini_json(system: str, prompt: str, temperature: float) -> dict:
     from .ai import _call_gemini
     text = _call_gemini(system, [{"role": "user", "parts": [{"text": prompt}]}], max_tokens=2048,
