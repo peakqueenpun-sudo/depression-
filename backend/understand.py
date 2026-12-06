@@ -486,7 +486,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75"):
         return prov != "none"
     return prov == "ollama"
 
@@ -588,6 +588,9 @@ def build_prompt(history: list[dict], draft: dict, refs: list[dict], known: tupl
         hints.append("ผู้ใช้ถามว่าควรไปหาหมอไหม: ตอบตรงๆ ว่าควรไปครับ เป็นการดูแลตัวเองที่ดี เริ่มได้ที่โรงพยาบาลใกล้บ้าน หรือโทร 1323 ก่อน")
     if SEXTORTION_RE.search(recent):  # v73 ถูกขู่ปล่อยรูป -> คำแนะนำกว้างเกินไป
         hints.append("ผู้ใช้ถูกขู่ปล่อยรูป: ไม่ใช่ความผิดของผู้ใช้ แนะนำว่าอย่าโอนเงินหรือส่งรูปเพิ่ม เก็บหลักฐาน บล็อก บอกผู้ใหญ่ที่ไว้ใจ แจ้งตำรวจได้")
+    m_anger = ANGER_AT_RE.search(last.strip())
+    if m_anger:  # v75 "โมโหน้องมาก" -> บอทเข้าใจว่าน้องโมโห
+        hints.append(f"ผู้ใช้เป็นคน{m_anger.group(3)}{m_anger.group(6)} (ไม่ใช่{m_anger.group(6)}{m_anger.group(3)}ผู้ใช้)")
     if PREGNANCY_RE.search(recent):  # v74 กลัวท้อง -> บอทถามอาการ ไม่บอกช่องทาง
         hints.append("ผู้ใช้กลัวว่าจะตั้งครรภ์: ไม่ตัดสิน บอกว่าตรวจด้วยที่ตรวจครรภ์จากร้านยาได้ และโทรสายด่วน 1663 ปรึกษาได้ฟรีและเป็นความลับ")
     if BORROWED_RE.search(last):  # v74 "ยืมเงินเพื่อนมาแล้วยังไม่มีคืน" -> บอทเข้าใจกลับด้านว่าเพื่อนไม่คืน
@@ -796,6 +799,7 @@ def _tidy(p: str) -> str:
     p = re.sub(r"\s(หรือ|และ|เช่น)\s?(ครับ|นะครับ)$", r" \2", p)  # v71 ตัวอย่างขาด: 'เช่น "..." หรือ ครับ'
     p = re.sub(r"\sเช่น\s(หรือ|และ)", r" \1", p)  # v71 ตัวอย่างหาย: "...ที่ไม่กดดัน เช่น หรือชวนทำกิจกรรม..."
     p = re.sub(r'(ครับ|ค่ะ|คะ|นะ)(["”])\s?ครับ$', r"\1\2", p)  # v71 '"...ดูครับ" ครับ'
+    p = re.sub(r"(ปี|เดือน|อาทิตย์|ครั้ง|ชั่วโมง)น\1น?หนึ่ง", r"\1หนึ่ง", p)  # v74 ผู้ใช้พิมพ์ "ปีนึง" -> AI ลอกเป็น "ปีนปีนหนึ่ง"
     q = NOMINAL_OPEN_RE.sub("", p, count=1)
     if q != p and len(q.replace(" ", "")) >= 12:
         p = q
@@ -938,6 +942,23 @@ TIME_SAID_RE = re.compile(r"พรุ่งนี้|มะรืน|วัน�
                           r"(วัน|คืน|อาทิตย์|สัปดาห์|เดือน|ปี|เทอม)(นึง|หนึ่ง|ที่แล้ว|ก่อน|ละ)")
 
 
+SUBJECT_RE = re.compile(r"(ฟิสิกส์|เคมี|ชีวะ|ชีววิทยา|คณิต(ศาสตร์)?|เลข|ภาษาอังกฤษ|อังกฤษ|ภาษาไทย|สังคม|ประวัติศาสตร์|"
+                        r"วิทย์(ศาสตร์)?|ภาษาจีน|ภาษาญี่ปุ่น|คอม(พิวเตอร์)?|ศิลปะ|ดนตรี|พละ)")
+MANY_SUBJECTS_RE = re.compile(r"(ทุก|หลาย|สอง|สาม|สี่|ห้า|\d)\s?วิชา|วิชาอื่น")
+WHICH_SUBJECT_Q_RE = re.compile(r"วิชาไหน|วิชาอะไร")
+
+
+def no_known_subject_q(parts: list[str], history: list[dict]) -> list[str]:
+    """v75 "พรุ่งนี้สอบฟิสิกส์ อ่านไม่ทัน" -> AI ถาม "วิชาไหนที่กังวลที่สุดครับ" ทั้งที่ผู้ใช้บอกวิชาแล้ว"""
+    said_user = " ".join(history_users(history))
+    subjects = {m.group(1) for m in SUBJECT_RE.finditer(said_user)}
+    if len(subjects) != 1 or MANY_SUBJECTS_RE.search(said_user):
+        return parts
+    subj = subjects.pop()
+    return [f"เรื่อง{subj} ตอนนี้ติดตรงไหนมากที่สุดครับ" if WHICH_SUBJECT_Q_RE.search(p) and len(p) < 80 else p
+            for p in parts]
+
+
 def no_known_time_q(parts: list[str], history: list[dict]) -> list[str]:
     """ตัดคำถามเรื่อง "นานแค่ไหน/กี่วัน" ถ้าผู้ใช้บอกเวลาแล้ว หรือบอทเคยถามเรื่องนี้ไปแล้ว"""
     said_user = " ".join(history_users(history))
@@ -1024,7 +1045,8 @@ def no_cheer_low_grade(parts: list[str], history: list[dict]) -> list[str]:
 
 # v71 คำถามนามธรรมที่ตอบยาก ("ส่งผลกระทบต่อการเรียนมากน้อยแค่ไหน" "หนักใจที่สุดในด้านไหน" "กระทบกับคุณด้านไหน")
 ABSTRACT_Q_RE = re.compile(r"ส่งผล(กระทบ)?.{0,30}(มากน้อย|มากแค่ไหน|แค่ไหน|ยังไง|อย่างไร)|ในด้านไหน|(ด้าน|มิติ)ไหน(มากที่สุด|เป็นพิเศษ)?ครับ$|"
-                           r"กระทบ(กับ|ต่อ)?(คุณ|ตัวคุณ|ชีวิต).{0,20}(แค่ไหน|ด้านไหน|ยังไง)|กระทบ.{0,25}(มากน้อย|มากแค่ไหน)|(ส่งผล|กระทบ).{0,20}(เรื่องไหน)(มากที่สุด)?")
+                           r"กระทบ(กับ|ต่อ)?(คุณ|ตัวคุณ|ชีวิต).{0,20}(แค่ไหน|ด้านไหน|ยังไง)|กระทบ.{0,25}(มากน้อย|มากแค่ไหน)|(ส่งผล|กระทบ).{0,20}(เรื่องไหน)(มากที่สุด)?|"
+                           r"(หัวเราะ|ล้อ|ด่า|ดัง)(กัน)?.{0,6}(แค่ไหน|ขนาดไหน)|(อาย|อับอาย)(มาก)?(แค่ไหน|ขนาดไหน)")
 PLAIN_QS = ["ตอนนี้ส่วนไหนของเรื่องนี้ที่หนักใจที่สุดครับ", "อยากเล่าเพิ่มตรงไหน เล่าได้เลยนะครับ ผมฟังอยู่"]
 
 
@@ -1063,6 +1085,24 @@ def pregnancy_line(parts: list[str], history: list[dict]) -> list[str]:
         return keep or parts
     keep = keep or parts[:1]
     return (keep[:1] + [PREG_LINE] + keep[1:2])[:3]
+
+
+ANGER_WORDS = "โมโห|โกรธ|หงุดหงิด|รำคาญ|เกลียด|น้อยใจ|งอน|หมั่นไส้"
+ANGER_PEOPLE = "น้องสาว|น้องชาย|พี่สาว|พี่ชาย|น้อง|พี่|แม่|พ่อ|เพื่อน|แฟน|ครู|หัวหน้า|ยาย|ย่า|ตา|ปู่|ลุง|ป้า|น้า|อา"
+ANGER_AT_RE = re.compile(rf"^(ก็|แบบ|เรา|ผม|หนู|ฉัน|กู)?(รู้สึก)?({ANGER_WORDS})(มาก|สุดๆ)?(ไอ้|อี)?({ANGER_PEOPLE})")
+
+
+def fix_anger_direction(parts: list[str], last: str) -> list[str]:
+    """v75 ผู้ใช้ "โมโหน้องมาก" (ผู้ใช้โกรธน้อง) -> AI ตอบ "น้องโมโห..." กลับด้าน แก้เป็น "คุณโมโหน้อง..."
+    ถ้าผู้ใช้เองก็พูดว่า "น้องโมโห" อยู่แล้ว ไม่แตะ"""
+    m = ANGER_AT_RE.search(last.strip())
+    if not m:
+        return parts
+    emo, who = m.group(3), m.group(6)
+    wrong = who + emo
+    if wrong in last:
+        return parts
+    return [p.replace(wrong, f"คุณ{emo}{who}") for p in parts]
 
 
 def med_line(parts: list[str], last: str) -> list[str]:
@@ -1138,7 +1178,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(DIAGNOSE_PARTS), "reply_parts": list(DIAGNOSE_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
-                "topic": draft.get("topic"), "model_name": f"v74-issues+{prov}", "model_version": "diagnose-rule"}
+                "topic": draft.get("topic"), "model_name": f"v75-issues+{prov}", "model_version": "diagnose-rule"}
     if OFFTOPIC_RE.search(last) and not FEEL_HINT_RE.search(last):  # v55 ขอเรื่องนอกหน้าที่ -> ไม่ให้ LLM แต่งร้าน/คำตอบการบ้าน
         parts = list(OFFTOPIC_PARTS) if OFFTOPIC_PARTS[0] not in said_ai else [OFFTOPIC_AGAIN]
         if known:
@@ -1146,7 +1186,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "off_topic",
-                "topic": draft.get("topic"), "model_name": f"v74-issues+{prov}", "model_version": "offtopic-rule"}
+                "topic": draft.get("topic"), "model_name": f"v75-issues+{prov}", "model_version": "offtopic-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -1154,7 +1194,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v74-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v75-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -1226,9 +1266,11 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     parts = no_cheer_low_grade(parts, history)  # v71
     parts = no_cheer_eat_risk(parts, history)  # v73
     parts = med_line(parts, last)  # v71
+    parts = fix_anger_direction(parts, last)  # v75
     parts = pregnancy_line(parts, history)  # v74
     parts = plain_question(parts, history)  # v71
     parts = no_known_time_q(parts, history)  # v71
+    parts = no_known_subject_q(parts, history)  # v75
     parts = one_question(parts)  # v71
     parts = [finish_choice_q(p) for p in parts]  # v72
     parts = no_orphan_choice_q(parts)  # v74
@@ -1246,4 +1288,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v74-issues+{prov}", "model_version": model}
+            "model_name": f"v75-issues+{prov}", "model_version": model}
