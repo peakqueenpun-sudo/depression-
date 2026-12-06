@@ -186,19 +186,20 @@ DIAGNOSE_PARTS = ["ผมบอกไม่ได้ครับว่าคุ�
                   "ถ้าอยากคุยกับผู้เชี่ยวชาญ โทรสายด่วนสุขภาพจิต 1323 ได้ฟรีตลอด 24 ชั่วโมงครับ",
                   "ช่วงนี้มีอะไรที่ทำให้คุณสงสัยแบบนี้ครับ เล่าให้ผมฟังได้นะครับ"]
 # C) เด็กโทษตัวเองเรื่องพ่อแม่ทะเลาะ/หย่า -> บอกชัดๆ ว่าไม่ใช่ความผิดของเขา
-SELF_BLAME_RE = re.compile(r"เพราะ(เรา|หนู|ผม|ฉัน|ตัวเอง)(\s|$|เอง|คนเดียว|นี่)|(เรา|หนู|ผม|ฉัน)\s?(เป็น|คือ)?(ตัว)?(ต้นเหตุ|ตัวปัญหา)|"
+SELF_BLAME_RE = re.compile(r"โทษตัวเอง|เพราะ(เรา|หนู|ผม|ฉัน|ตัวเอง)(\s|$|เอง|คนเดียว|นี่|หรือ|รึ|ป่าว|มั้ย|ไหม|ด้วย|แน่)|(เรา|หนู|ผม|ฉัน)\s?(เป็น|คือ)?(ตัว)?(ต้นเหตุ|ตัวปัญหา)|"
                            r"ความผิด(ของ)?(เรา|หนู|ผม|ฉัน|ตัวเอง)|ถ้า(เรา|หนู|ผม|ฉัน).{0,25}(ดี|เก่ง|น่ารัก|เชื่อฟัง)กว่านี้")
 FAMILY_SPLIT_RE = re.compile(r"(พ่อ|แม่|ที่บ้าน|ผู้ใหญ่).{0,25}(หย่า|แยกทาง|ทะเลาะ|เลิกกัน|ตีกัน|มีปัญหากัน)|หย่า|แยกทาง")
 NOT_FAULT_LINE = "เรื่องที่พ่อแม่ทะเลาะหรือแยกทางกันเป็นเรื่องระหว่างผู้ใหญ่ ไม่ใช่ความผิดของคุณเลยนะครับ"
-BLAME_PROBE_RE = re.compile(r"ต้นเหตุ|เด็กดี|ความผิด|ดีกว่านี้|ทำได้ดีกว่า|เพราะตัวเอง|หมายถึงอะไร")
+BLAME_PROBE_RE = re.compile(r"ต้นเหตุ|เด็กดี|ความผิด|ดีกว่านี้|ทำได้ดีกว่า|เพราะตัวเอง|หมายถึงอะไร|โทษตัวเอง|สาเหตุ")
 # D) ผู้ใช้เพิ่งบอกว่าไม่มีใครให้คุย -> ไม่ถามซ้ำว่า "มีใครพอคุยได้ไหม"
 NOBODY_RE = re.compile(r"ไม่มี(ใคร|คน|เพื่อน)(สักคน)?(เลย)?\s?(ให้|ที่|จะ)?\s?(ปรึกษา|คุย|ระบาย|ฟัง|เข้าใจ|พึ่ง)|ไม่มีที่พึ่ง|ไม่มีเพื่อน")
-ASK_WHO_RE = re.compile(r"\s*(แล้ว|และ)?\s*(ตอนนี้)?(พอจะ)?มีใคร.*$")
+ASK_WHO_RE = re.compile(r"\s*(แล้ว|และ)?\s*(ตอนนี้)?(พอจะ)?(?<!ไม่)มีใคร.*$")  # v54 ไม่จับ "ไม่มีใคร" (เรื่องของผู้ใช้เอง)
 
 
 def no_asking_who(parts: list[str], history: list[dict]) -> list[str]:
-    if not parts or "มีใคร" not in parts[-1] or not any(NOBODY_RE.search(t) for t in history_users(history)[-2:]):
-        return parts
+    if len(parts) < 2 or not re.search(r"(?<!ไม่)มีใคร", parts[-1]) \
+            or not any(NOBODY_RE.search(t) for t in history_users(history)[-2:]):
+        return parts  # v54 ไม่จับ "ไม่มีใคร" / กล่องเดียวไม่แทน (จะเหลือแต่คำถามลอยๆ)
     rest = ASK_WHO_RE.sub("", parts[-1]).strip()
     q = rest if len(rest) >= 10 and re.search(r"(ครับ|\?)$", rest) else "ช่วงที่รู้สึกแบบนี้ ปกติคุณทำยังไงกับมันครับ"
     return parts[:-1] + [q]
@@ -210,7 +211,7 @@ def not_your_fault(parts: list[str], history: list[dict]) -> list[str]:
     if not users or not SELF_BLAME_RE.search(users[-1]) or not FAMILY_SPLIT_RE.search(" ".join(users[-4:])) \
             or "ไม่ใช่ความผิด" in " ".join(parts) + said:
         return parts
-    tail = [p for p in parts[1:] if not BLAME_PROBE_RE.search(p)][-1:] or ["ตอนนี้ที่บ้านมีใครที่คุณพอจะคุยด้วยได้บ้างไหมครับ"]
+    tail = [p for p in parts[1:] if not BLAME_PROBE_RE.search(p)][-1:] or ["ช่วงนี้คุณดูแลใจตัวเองยังไงบ้างครับ"]  # v54 ไม่ถามหาคนคุยด้วย (ผู้ใช้อาจเพิ่งบอกว่าไม่มีใคร)
     return parts[:1] + [NOT_FAULT_LINE] + tail
 
 
@@ -464,7 +465,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54"):
         return prov != "none"
     return prov == "ollama"
 
@@ -847,7 +848,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(DIAGNOSE_PARTS), "reply_parts": list(DIAGNOSE_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
-                "topic": draft.get("topic"), "model_name": f"v53-issues+{prov}", "model_version": "diagnose-rule"}
+                "topic": draft.get("topic"), "model_name": f"v54-issues+{prov}", "model_version": "diagnose-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -855,7 +856,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v53-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v54-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -936,4 +937,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v53-issues+{prov}", "model_version": model}
+            "model_name": f"v54-issues+{prov}", "model_version": model}
