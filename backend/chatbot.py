@@ -45,7 +45,7 @@ LAYOUT_LIMITS = {
     "one_long": (1, MAX_LONG_CHARS),
 }
 # เลขเวอร์ชันของแชทบอท ใช้ตรวจว่าเครื่องเรารันโค้ดชุดล่าสุดจริง (ขึ้นในเทอร์มินัลตอนเปิดเซิร์ฟเวอร์ และใน /api/health)
-CHATBOT_BUILD = "v86-issues"
+CHATBOT_BUILD = "v87-issues"
 
 # ---------------------------------------------------------------------
 # คลังความรู้ต่อหัวข้อ
@@ -1335,8 +1335,19 @@ ABUSE_REPLY = [
 ]
 
 
+# v87 อันตรายเฉพาะหน้า (มียาในมือ/อยู่บนดาดฟ้า/เลือดไหลไม่หยุด): บอกให้โทร 1669 ตอนนี้ + ทำให้ปลอดภัยทันที
+IMMINENT_REPLY = [
+    "ขอบคุณที่บอกผมตรงๆ นะครับ ตอนนี้ความปลอดภัยของคุณสำคัญที่สุด",
+    "โทร 1669 ตอนนี้เลยครับ (ฟรี 24 ชั่วโมง) หรือเรียกคนที่อยู่ใกล้ที่สุดให้มาอยู่ด้วย ถ้ามียาหรือของมีคม วางไว้ให้ห่างตัว หรือออกไปอยู่ตรงที่มีคน",
+    "ถ้ากินยาไปหรือบาดเจ็บแล้ว ให้ไปโรงพยาบาลหรือโทร 1669 ทันทีนะครับ ผมอยู่ตรงนี้ คุยกับผมระหว่างรอได้เลย",
+]
+CRISIS_THANKS_LINE = "ถ้าความรู้สึกแบบเมื่อกี้กลับมาอีก โทร 1323 ได้ตลอด 24 ชั่วโมง หรือกลับมาคุยกับผมได้เสมอนะครับ"
+
+
 def safety_reply(kind: str, used_text: str = "", minor: bool = True) -> list[str]:
     """ข้อความตายตัวของ guardrail แต่ละแบบ (ไม่ส่งให้ AI แต่ง)"""
+    if kind == "imminent":
+        return list(IMMINENT_REPLY)
     if kind == "crisis_third_party":
         return list(THIRD_PARTY_REPLY)
     if kind == "check_in":
@@ -1991,7 +2002,7 @@ def _build_reply(history: list[dict], sentiment: str, used_replies: set | None =
         kind = (safety or {}).get("reply_kind") or "crisis"
         minor = (safety or {}).get("age_group", "unknown") != "adult"
         intent = {"crisis": "crisis", "crisis_third_party": "crisis_third_party",
-                  "check_in": "check_in", "abuse": "abuse_disclosure"}.get(kind, "crisis")
+                  "check_in": "check_in", "abuse": "abuse_disclosure", "imminent": "crisis_imminent"}.get(kind, "crisis")
         return {"reply_parts": safety_reply(kind, used_text, minor), "reply_text": "", "topic": None,
                 "intent": intent, "is_crisis": True}
 
@@ -2017,7 +2028,13 @@ def _build_reply(history: list[dict], sentiment: str, used_replies: set | None =
             if any(w in last_l.replace("ระบาย", "").replace("สบาย", "") for w in GOODBYE_WORDS):  # v71 ขอบคุณ + ลา -> ลา ไม่ถามความรู้สึกต่อ
                 return {"reply_text": _pick(GOODBYE_REPLIES, used_text), "topic": None, "intent": "goodbye",
                         "is_crisis": False}
-            return {"reply_text": _pick(THANKS_REPLIES, used_text), "topic": None, "intent": "thanks", "is_crisis": False}
+            thanks = _pick(THANKS_REPLIES, used_text)
+            recent_ai = " ".join(m["content"] for m in history[-6:] if m["sender"] == "ai")
+            if "1323" in recent_ai and ("ผมได้ยินสิ่งที่คุณพูด" in recent_ai or "ขอบคุณที่กล้าบอกผม" in recent_ai
+                                        or IMMINENT_REPLY[0] in recent_ai):  # v87 ขอบคุณหลังข้อความวิกฤต -> ย้ำทางช่วยเบาๆ
+                return {"reply_parts": [thanks, CRISIS_THANKS_LINE], "reply_text": "", "topic": None, "intent": "thanks",
+                        "is_crisis": False}
+            return {"reply_text": thanks, "topic": None, "intent": "thanks", "is_crisis": False}
         if any(w in last_l.replace("ระบาย", "").replace("สบาย", "") for w in GOODBYE_WORDS):
             return {"reply_text": _pick(GOODBYE_REPLIES, used_text), "topic": None, "intent": "goodbye", "is_crisis": False}
         if any(last_l.startswith(w.strip()) for w in GREETING_WORDS):

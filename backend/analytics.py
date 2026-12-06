@@ -49,6 +49,8 @@ def _safety_cards(crisis: dict) -> list[dict]:
         return [dict(HOTLINE_CARDS[0])]
     if kind == "crisis_third_party":
         return [dict(HOTLINE_CARDS[0]), dict(HOTLINE_CARDS[1])]
+    if kind == "imminent":  # v87 อันตรายเฉพาะหน้า -> ปุ่ม 1669 ขึ้นก่อน
+        return [dict(HOTLINE_CARDS[2]), dict(HOTLINE_CARDS[0]), dict(HOTLINE_CARDS[1])]
     cards = [dict(c) for c in HOTLINE_CARDS]
     if crisis.get("abuse"):
         cards.insert(1, dict(ABUSE_CARD))  # วิกฤต + เล่าว่าถูกทำร้าย

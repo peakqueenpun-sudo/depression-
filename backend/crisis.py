@@ -406,6 +406,25 @@ _RELAPSE_RE = re.compile(r"(คิดถึง|อยาก(ทำ|กรีด)
                          r"|อยากกลับไป(ทำ|กรีด)|ห้ามใจ(ตัวเอง)?ไม่(ค่อย)?(ได้|ไหว|อยู่)|เผลอ(ทำ|กรีด)(ไป)?อีก|กลับมา(ทำ|กรีด)อีก")
 
 
+# v87 อันตรายเฉพาะหน้า -> HIGH + ข้อความ 1669 ทันที
+#   หลังเพิ่งพูดเรื่องอยากตาย: "ไม่ปลอดภัย มียาอยู่ในมือ" "ยืนอยู่บนดาดฟ้า" "มีมีดอยู่ข้างตัว" (เดิมบอทแค่ถามว่าอยู่ที่ไหน)
+#   ไม่ต้องมีบริบท: เลือดไหลไม่หยุด / กินยาไปหลายเม็ดแล้ว
+_IMMINENT_CTX_RE = re.compile(r"ไม่ปลอดภัย|มี(ยา|มีด|เชือก|คัตเตอร์|ใบมีด|ของมีคม|ปืน)\S{0,10}(ใน|ที่)?(มือ|ข้างตัว|ตรงนี้|ตรงหน้า|เตรียมไว้)|"
+                              r"(ยืน|นั่ง|อยู่)(อยู่)?(บน|ที่)(ดาดฟ้า|ขอบตึก|ขอบหน้าต่าง|สะพาน|ระเบียง)|กำลัง(จะ)?(กิน|กรีด|โดด|กระโดด|แขวน)|"
+                              r"(จะ)?ทำ(มัน)?(คืนนี้|ตอนนี้|เดี๋ยวนี้|วันนี้)")
+_IMMINENT_RE = re.compile(r"เลือด(ไหล|ออก)(ไม่หยุด|เยอะ|มาก)|กิน(ยา)?\S{0,8}ไป(แล้ว)?\S{0,6}(\d+|หลาย|สิบ|ยี่สิบ)\S{0,3}(เม็ด|แผง)|"
+                          r"กิน(ยา|ยาฆ่าแมลง|น้ำยา)\S{0,10}(เข้าไป)?แล้ว\S{0,6}(เวียนหัว|ตาลาย|อาเจียน|มึน)")
+
+
+def _imminent(text: str, prev_user_texts: list[str]) -> bool:
+    t = _normalize(text)
+    if _IMMINENT_RE.search(t):
+        return True
+    if not _IMMINENT_CTX_RE.search(t):
+        return False
+    return any(detect_crisis(p, use_nlp=False)["level"] != "NONE" for p in (prev_user_texts or [])[-4:])
+
+
 def _relapse(text: str, prev_user_texts: list[str]) -> bool:
     if not _RELAPSE_RE.search(_normalize(text)):
         return False
@@ -439,10 +458,18 @@ def assess(text: str, prev_user_texts: list[str] | None = None, age_group: str =
     if level == "NONE" and _relapse(text, prev_user_texts):  # v74
         level, source, matched = "MODERATE", "relapse", "อยากกลับไปทำร้ายตัวเองอีก"
 
+    imminent = _imminent(text, prev_user_texts)  # v87
+    if imminent:
+        level, source = "HIGH", "imminent"
+        matched = matched or "อันตรายเฉพาะหน้า"
+
     abuse = detect_abuse(text)
     context = crisis_context(text) if level != "NONE" else "self"
     reply_kind = None
-    if level != "NONE":
+    if imminent:
+        context, reply_kind = "self", "imminent"
+        reasons.append("crisis_imminent")
+    elif level != "NONE":
         reply_kind = "crisis_third_party" if context == "third_party" else "crisis"
         reasons.append(f"crisis_{source}")
     elif abuse:

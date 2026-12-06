@@ -574,7 +574,7 @@ def h_send_message(conn, user_id, params, body):
     )
     user_message_id = user_cur.lastrowid
 
-    if crisis["reply_kind"] in ("crisis", "abuse"):  # ถามเช็ก/เรื่องของคนอื่น ไม่นับเป็นการส่งต่อฉุกเฉิน
+    if crisis["reply_kind"] in ("crisis", "abuse", "imminent"):  # ถามเช็ก/เรื่องของคนอื่น ไม่นับเป็นการส่งต่อฉุกเฉิน
         conn.execute(
             """
             INSERT INTO emergency_referrals (referral_id, user_id, source_type, source_id, trigger_reason, created_at)
@@ -848,7 +848,7 @@ def h_create_journal(conn, user_id, params, body):
         "INSERT INTO journal_entries (entry_id, user_id, mood, content, crisis_level, created_at) VALUES (?, ?, ?, ?, ?, ?)",
         (entry_id, user_id, mood, content, crisis["level"], ts),
     )
-    if crisis["reply_kind"] in ("crisis", "abuse"):
+    if crisis["reply_kind"] in ("crisis", "abuse", "imminent"):
         conn.execute(
             "INSERT INTO emergency_referrals (referral_id, user_id, source_type, source_id, trigger_reason, created_at) "
             "VALUES (?, ?, 'journal', ?, ?, ?)",
