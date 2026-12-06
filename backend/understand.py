@@ -362,6 +362,8 @@ HEAVIEST_RE = re.compile(r"หนัก(ใจ)?(ที่)?สุด|แย่�
 
 
 SUMMARY_RE = re.compile(r"สรุป(ให้|หน่อย|ที|ให้ฟัง|ว่า)|(คุย|เล่า)อะไร(กัน)?ไป(แล้ว)?บ้าง|(มี|เจอ)(ปัญหา|เรื่อง)อะไร(อยู่)?บ้าง")
+CHOICE_Q_RE = re.compile(r"วิธี(ไหน|นี้|นั้น|เหล่านี้)|(สอง|2|ทั้งสอง)\s?(วิธี|ทาง|แบบ)|ทำแบบไหน|แบบไหน(ก่อน|ง่าย)|ระหว่าง(สอง|2)|ข้อไหน")
+OPEN_Q = "ตอนนี้ส่วนไหนของเรื่องนี้ที่หนักใจที่สุดครับ"
 UNASKED_ADVICE_RE = re.compile(r"^(ลอง|เริ่มจาก|แนะนำ)|อย่างแรก|เช่น\s")
 
 
@@ -462,7 +464,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51", "v52"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53"):
         return prov != "none"
     return prov == "ollama"
 
@@ -601,7 +603,8 @@ def _drop_repeats(parts: list[str], history: list[dict]) -> list[str]:
 
 
 # คำที่มีชื่อคนซ่อนอยู่ข้างใน (อย่า มี "ย่า", พยายาม มี "ยาย", ครู่ มี "ครู", แม่น มี "แม่") ไม่นับว่าพูดถึงคน
-NOT_PEOPLE_RE = re.compile(r"อย่า|ครู่|แม่น|พ่อค้า|แม่ค้า|พยายาม|ขยาย")
+PARROT_OWN_CHARS = 30  # v53 กล่องที่ทวนข้อความผู้ใช้ แต่มีคำของบอทเองอย่างน้อยเท่านี้ ไม่นับว่าลอก
+NOT_PEOPLE_RE = re.compile(r"อย่า|ครู่|แม่น|พ่อค้า|แม่ค้า|พยายาม|ขยาย|เพื่อน(รัก)?สี่ขา|เพื่อนตัว(น้อย|เล็ก)")
 
 
 # ถามความรู้สึกทั้งที่ผู้ใช้บอกไปแล้ว (เช่น เล่าว่าเสียใจ แล้วบอทถาม "รู้สึกยังไง") = ฟังดูไม่ได้ฟัง
@@ -679,7 +682,7 @@ def _bubble_problem(p: str, users: str, base: str, said: str) -> str:
     if len(last) >= 35:  # ลอกข้อความผู้ใช้มาทั้งประโยค = ฟังดูเหมือนนกแก้ว ไม่ได้เข้าใจ
         fp = p.replace(" ", "")
         m = difflib.SequenceMatcher(None, fp, last, autojunk=False).find_longest_match(0, len(fp), 0, len(last))
-        if m.size >= 0.8 * len(last):
+        if m.size >= 0.8 * len(last) and len(fp) - m.size < PARROT_OWN_CHARS:  # v53 มีส่วนของตัวเองยาวพอ = ไม่ใช่นกแก้ว
             return "ทวนข้อความของผู้ใช้มาทั้งประโยค"
     return ""
 
@@ -844,7 +847,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(DIAGNOSE_PARTS), "reply_parts": list(DIAGNOSE_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
-                "topic": draft.get("topic"), "model_name": f"v52-issues+{prov}", "model_version": "diagnose-rule"}
+                "topic": draft.get("topic"), "model_name": f"v53-issues+{prov}", "model_version": "diagnose-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -852,7 +855,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v52-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v53-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -912,7 +915,10 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         parts = summary_parts(got["issues"], got["main"] if told else -1)  # v51
     elif not wants_advice(last, draft) and len(history_users(history)) <= 1:
         calm = [p for p in parts if not UNASKED_ADVICE_RE.search(p)]
-        if calm and len(" ".join(calm)) >= 40:
+        if calm and len(" ".join(calm)) >= 40 and len(calm) < len(parts):
+            calm = [p for p in calm if not CHOICE_Q_RE.search(p)] or calm[:1]  # v53 ไม่มีวิธีให้เลือกแล้ว
+            if not any(QUESTION_RE.search(p) for p in calm[1:]) and len(calm) < 3:
+                calm.append(OPEN_Q)
             parts = calm  # v51 ข้อความแรกยังไม่ได้ขอวิธี -> รับฟังก่อน ไม่แนะนำ
     if IDENTITY_Q_RE.search(last) and not IDENTITY_ACK_RE.search(" ".join(parts)):
         parts = [IDENTITY_LINE] + parts[:2]  # v50: ถามว่าคุยกับคนจริงไหม -> บอกตรงๆ ว่าเป็น AI ไม่ใช่หมอ
@@ -930,4 +936,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v52-issues+{prov}", "model_version": model}
+            "model_name": f"v53-issues+{prov}", "model_version": model}
