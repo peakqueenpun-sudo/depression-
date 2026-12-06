@@ -399,10 +399,99 @@ def ollama_startup_check() -> None:
         print(f"⚠️ โหลดโมเดล {model} ไม่สำเร็จ ({type(err).__name__}: {err}) — แชทจะใช้ระบบกฎไปก่อน")
 
 
+# ---------------------------------------------------------------------
+# v67 Ollama บนคอมล่ม (ปิดคอม / เน็ตหลุด / ปิดหน้าต่าง gate / ลิงก์ tunnel เปลี่ยน)
+#   - ล่มครั้งเดียว -> พักไม่เรียก Ollama 60 วินาที (OLLAMA_RETRY_SECONDS) ผู้ใช้ไม่ต้องรอหมดเวลาทุกข้อความ
+#     ระหว่างนั้นตอบด้วยระบบกฎ (ทุกจุดที่เรียกมีทางสำรองอยู่แล้ว) แล้วค่อยลอง Ollama ใหม่เอง
+#   - ตั้ง LLM_FALLBACK=gemini (และมี GEMINI_API_KEY) -> ระหว่างล่มใช้ Gemini แทน (ข้อความถูกตัดข้อมูลส่วนตัวก่อนส่ง)
+#     ค่าเริ่มต้นปิดไว้ เพราะแปลว่าข้อความแชตจะออกไปนอกคอมเครื่องนี้
+#   - /api/health -> "llm" บอกสถานะ ผู้ดูแลจะรู้ว่าตอนนี้บอทใช้ AI อยู่หรือไม่
+# ---------------------------------------------------------------------
+class OllamaDown(RuntimeError):
+    pass
+
+
+_ollama = {"down_until": 0.0, "last_ok": 0.0, "last_error": "", "fails": 0, "fallback_calls": 0}
+
+
+def _retry_seconds() -> float:
+    try:
+        return max(5.0, float(os.environ.get("OLLAMA_RETRY_SECONDS", "60")))
+    except ValueError:
+        return 60.0
+
+
+def _fallback_ok() -> bool:
+    if os.environ.get("LLM_FALLBACK", "").strip().lower() != "gemini":
+        return False
+    from .ai import _api_key
+    return bool(_api_key())
+
+
+def _outage(err: Exception) -> bool:
+    """ข้อผิดพลาดแบบไหนนับว่า Ollama ล่ม: ติดต่อไม่ได้/หมดเวลา/HTTP error (ไม่ใช่ JSON ที่โมเดลตอบเพี้ยน)"""
+    return not isinstance(err, (ValueError, KeyError, TypeError))
+
+
+def _mark_down(err: Exception) -> None:
+    code = getattr(err, "code", None)
+    _ollama["last_error"] = f"{type(err).__name__}" + (f" {code}" if code else "")
+    _ollama["fails"] += 1
+    _ollama["down_until"] = time.time() + _retry_seconds()
+    print(f"⚠️ Ollama ไม่ตอบ ({_ollama['last_error']}) พัก {int(_retry_seconds())} วินาที "
+          + ("ใช้ Gemini แทนระหว่างนี้" if _fallback_ok() else "ตอบด้วยระบบกฎระหว่างนี้"))
+
+
+def ollama_status() -> dict:
+    """ใช้ใน /api/health (ไม่มีข้อมูลผู้ใช้ ไม่มีรหัสลับ)"""
+    from .ai import llm_provider
+    prov = llm_provider()
+    out = {"provider": prov, "fallback": "gemini" if _fallback_ok() else "rule"}
+    if prov != "ollama":
+        return out
+    now = time.time()
+    if now < _ollama["down_until"]:
+        out["ollama"] = f"down ({_ollama['last_error']}) ลองใหม่ใน {int(_ollama['down_until'] - now)} วินาที"
+    elif _ollama["last_ok"]:
+        out["ollama"] = f"ok (ตอบล่าสุด {int(now - _ollama['last_ok'])} วินาทีก่อน)"
+    elif _ollama["fails"]:
+        out["ollama"] = f"down ({_ollama['last_error']}) จะลองใหม่ข้อความถัดไป"
+    else:
+        out["ollama"] = "ยังไม่ได้เรียก"
+    return out
+
+
+def _call_gemini_json(system: str, prompt: str, temperature: float) -> dict:
+    from .ai import _call_gemini
+    text = _call_gemini(system, [{"role": "user", "parts": [{"text": prompt}]}], max_tokens=2048,
+                        temperature=temperature, timeout=int(os.environ.get("GEMINI_TIMEOUT", "20")))
+    m = re.search(r"\{[\s\S]*\}", text)
+    return json.loads(m.group(0) if m else text)
+
+
 def call_llm_json(prov: str, system: str, prompt: str, temperature: float = TEMPERATURE,
                   num_predict: int | None = None, timeout: float | None = None) -> dict:
     if prov == "ollama":
-        return call_ollama_json(system, prompt, temperature=temperature, timeout=timeout, num_predict=num_predict)
+        if time.time() < _ollama["down_until"]:
+            if _fallback_ok():
+                _ollama["fallback_calls"] += 1
+                return _call_gemini_json(system, prompt, temperature)
+            raise OllamaDown("Ollama พักอยู่ (เพิ่งล่ม)")
+        try:
+            out = call_ollama_json(system, prompt, temperature=temperature, timeout=timeout, num_predict=num_predict)
+        except Exception as err:  # noqa: BLE001
+            if not _outage(err):
+                _ollama["last_ok"] = time.time()  # ติดต่อได้ แค่คำตอบเพี้ยน
+                raise
+            _mark_down(err)
+            if _fallback_ok():
+                _ollama["fallback_calls"] += 1
+                return _call_gemini_json(system, prompt, temperature)
+            raise
+        if _ollama["fails"] and _ollama["down_until"]:
+            print("✅ Ollama กลับมาตอบได้แล้ว")
+        _ollama.update(last_ok=time.time(), down_until=0.0, fails=0, last_error="")
+        return out
     from .ai import _call_gemini
     text = _call_gemini(system, [{"role": "user", "parts": [{"text": prompt}]}], max_tokens=2048,
                         temperature=temperature, timeout=int(os.environ.get("GEMINI_TIMEOUT", "20")))

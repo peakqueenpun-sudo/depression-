@@ -11,6 +11,7 @@ import json
 import os
 import mimetypes
 import re
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -84,9 +85,10 @@ def _age_band(conn, user_id):
 def h_health(conn, user_id, params, body):
     account_store.maybe_retry(conn)  # v65
     data_store.maybe_retry(conn)  # v66
+    from .select_adapt import ollama_status
     return {"ok": True, "ai_mode": ai_mode(), "chatbot_build": CHATBOT_BUILD, "hotline": "1323", "research_log": research_log.mode(),
             "reset_email": password_reset.email_enabled(), "accounts": account_store.mode(),
-            "data": data_store.mode()}
+            "data": data_store.mode(), "llm": ollama_status()}
 
 
 def h_register(conn, user_id, params, body):
@@ -153,11 +155,54 @@ def _session_days(body: dict) -> int:
     return REMEMBER_DAYS if body.get("remember", True) is not False else SHORT_DAYS
 
 
+# v67 กันเดารหัสผ่าน: ผิดเกิน 10 ครั้งต่ออีเมล หรือ 30 ครั้งต่อเครื่อง (IP) ใน 15 นาที -> ต้องรอ
+LOGIN_WINDOW = 15 * 60
+LOGIN_MAX_PER_EMAIL = 10
+LOGIN_MAX_PER_IP = 30
+_login_fails: dict[str, list[float]] = {}
+_login_lock = threading.Lock()
+_req = threading.local()  # ที่อยู่ IP ของคำขอปัจจุบัน (ตั้งใน _dispatch)
+
+
+def _recent(key: str, now: float) -> list[float]:
+    lst = [t for t in _login_fails.get(key, []) if now - t < LOGIN_WINDOW]
+    if lst:
+        _login_fails[key] = lst
+    else:
+        _login_fails.pop(key, None)
+    return lst
+
+
+def _login_blocked(email: str, ip: str) -> int:
+    """คืนจำนวนนาทีที่ต้องรอ (0 = ไม่ติด)"""
+    now = time.time()
+    with _login_lock:
+        for key, cap in ((f"e:{email}", LOGIN_MAX_PER_EMAIL), (f"i:{ip}", LOGIN_MAX_PER_IP)):
+            lst = _recent(key, now)
+            if len(lst) >= cap:
+                return max(1, int((lst[0] + LOGIN_WINDOW - now) // 60) + 1)
+    return 0
+
+
+def _login_failed(email: str, ip: str) -> None:
+    now = time.time()
+    with _login_lock:
+        for key in (f"e:{email}", f"i:{ip}"):
+            _login_fails.setdefault(key, []).append(now)
+        if len(_login_fails) > 5000:  # กันหน่วยความจำบวม
+            for k in list(_login_fails)[:1000]:
+                _login_fails.pop(k, None)
+
+
 def h_login(conn, user_id, params, body):
     email = (body.get("email") or "").strip().lower()
     password = body.get("password") or ""
     if not email or not password:
         raise ApiError(400, "กรุณากรอกอีเมลและรหัสผ่าน")
+    ip = getattr(_req, "ip", "") or "-"
+    wait = _login_blocked(email, ip)
+    if wait:
+        raise ApiError(429, f"ใส่รหัสผ่านผิดหลายครั้งเกินไป กรุณารอประมาณ {wait} นาทีแล้วลองใหม่ หรือกด \"ลืมรหัสผ่าน?\"")
 
     account_store.maybe_retry(conn)  # v65
     user = row(conn.execute(
@@ -166,7 +211,10 @@ def h_login(conn, user_id, params, body):
     ).fetchone())
 
     if not user or not verify_password(password, user["password_hash"]):
+        _login_failed(email, ip)
         raise ApiError(401, "อีเมลหรือรหัสผ่านไม่ถูกต้อง")
+    with _login_lock:
+        _login_fails.pop(f"e:{email}", None)  # เข้าได้แล้ว ล้างที่ผิดของอีเมลนี้
 
     account_store.try_(account_store.push_user, conn, user["user_id"])  # v63 บัญชีเก่าที่ยังไม่อยู่บน Supabase
     token = create_session(conn, user["user_id"], _session_days(body))
@@ -949,6 +997,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method: str) -> None:
         path = self.path.split("?", 1)[0]
+        # v67 IP จริงของผู้ใช้ (Render อยู่หลัง proxy -> ตัวแรกใน X-Forwarded-For) ใช้แค่นับครั้งที่ล็อกอินผิด ไม่บันทึกลงที่ไหน
+        fwd = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+        _req.ip = fwd or (self.client_address[0] if self.client_address else "")
 
         if method == "GET" and path in STATIC_FILES:
             filename, content_type = STATIC_FILES[path]
