@@ -486,7 +486,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76"):
         return prov != "none"
     return prov == "ollama"
 
@@ -547,6 +547,20 @@ EAT_RISK_RE = re.compile(r"กินวันละ\s?(มื้อ|1\s?มื�
 SUBSTANCE_RE = re.compile(r"(กิน|ดื่ม|กระดก)(เหล้า|เบียร์|ไวน์)|เมาทุก|สูบ(บุหรี่|กัญชา|พอต|ไฟฟ้า)|ยาไอซ์|ยาบ้า|เสพ|กัญชา")
 SEE_DOCTOR_Q_RE = re.compile(r"(ควร|ต้อง)(ไป)?(หา|พบ)(หมอ|จิตแพทย์|แพทย์|นักจิต)(ไหม|มั้ย|หรือเปล่า|รึเปล่า|ป่ะ|ดีไหม)")
 SEXTORTION_RE = re.compile(r"ขู่.{0,15}(ปล่อย|โพสต์|ส่ง|แฉ).{0,6}(รูป|คลิป)|ขู่.{0,20}(รูป|คลิป).{0,12}(ปล่อย|โพสต์|แฉ|ประจาน)|(ปล่อย|แฉ)(รูป|คลิป).{0,10}ถ้าไม่")
+OTHER_PERSON_RE = re.compile(r"(เพื่อนสนิท|เพื่อน|แฟน|พ่อ|แม่|พี่สาว|พี่ชาย|พี่|น้องสาว|น้องชาย|น้อง|สามี|ภรรยา|ลูก|ครู|ญาติ|ลุง|ป้า|น้า|อา|ปู่|ย่า|ตา|ยาย)"
+                             r"(เรา|ผม|หนู|ฉัน)?(ที่สนิท|สนิท|ในห้อง)?(ก็|ชอบ|มัก|เริ่ม|แอบ|ยัง)?$")
+
+
+def other_person(text: str, rx) -> str:
+    """v76 คืนคำเรียกคน ถ้าการกระทำที่ rx จับได้เป็นของคนอื่น (เช่น "พ่อ|กินเหล้า", "เพื่อนสนิท|กินวันละมื้อ") ไม่งั้นคืน "" """
+    for m in rx.finditer(text):
+        before = re.split(r"[\s,.!?]", text[:m.start()])[-1]
+        hit = OTHER_PERSON_RE.search(before)
+        if hit and (before.startswith(hit.group(1)) or len(before) - len(hit.group(0)) <= 2):
+            return hit.group(1)
+    return ""
+
+
 PREGNANCY_RE = re.compile(r"กลัวท้อง|กลัวจะท้อง|ท้องไม่พร้อม|ประจำเดือนไม่มา|เมนส์ไม่มา|ตรวจครรภ์|ที่ตรวจครรภ์|ขึ้นสองขีด|ท้องกับแฟน")
 BORROWED_RE = re.compile(r"(ยืม|กู้)(เงิน)?(เพื่อน|พี่|แม่|พ่อ|คนอื่น|เขา|ญาติ)(มา)?.{0,15}(ไม่มี|ยังไม่ได้)(เงิน)?(คืน|ใช้)")
 SOCIAL_COMPARE_RE = re.compile(r"(ไอจี|ig|เฟส|ติ๊กต็อก|tiktok|โซเชียล|สตอรี่|story|โพสต์|ลงรูป).{0,25}(เห็น|ดู).{0,10}(เพื่อน|คนอื่น|เขา|ทุกคน)|"
@@ -580,9 +594,15 @@ def build_prompt(history: list[dict], draft: dict, refs: list[dict], known: tupl
     if BOT_FEEL_Q_RE.search(last.strip()):  # v71 "เคยเหนื่อยไหม" -> บอทถามกลับแทนที่จะตอบ
         hints.append("ผู้ใช้ถามถึงตัวบอท: ตอบตรงๆ สั้นๆ ว่าเป็น AI ไม่ได้รู้สึกแบบคน แต่เข้าใจว่าความรู้สึกนั้นหนัก แล้วค่อยชวนคุยเรื่องของผู้ใช้")
     recent = " ".join(history_users(history)[-3:])
-    if EAT_RISK_RE.search(recent):  # v73 "กินวันละมื้อ ลดไป 5 โล ดีใจมาก" -> บอทชมว่าน่าดีใจ
+    eat_who = other_person(recent, EAT_RISK_RE)
+    if eat_who:  # v76 "เพื่อนสนิทกินวันละมื้อเพราะอยากผอม" -> เดิมคำใบ้บอกว่าผู้ใช้อดอาหาร
+        hints.append(f"{eat_who}ของผู้ใช้ (ไม่ใช่ตัวผู้ใช้) อดอาหาร/กินน้อยมาก: เห็นใจที่ผู้ใช้เป็นห่วง ห้ามชมการลดน้ำหนัก")
+    elif EAT_RISK_RE.search(recent):  # v73 "กินวันละมื้อ ลดไป 5 โล ดีใจมาก" -> บอทชมว่าน่าดีใจ
         hints.append("ผู้ใช้อดอาหาร/กินน้อยมาก หรือไม่อยากกินเพราะเรื่องรูปร่าง: ห่วงสุขภาพ ห้ามชมการลดน้ำหนัก ชวนคุยว่ารู้สึกยังไงกับร่างกายตัวเอง")
-    if SUBSTANCE_RE.search(last):  # v73 กินเหล้าทุกคืนเพื่อให้หลับ -> บอทไม่แสดงความห่วงใย
+    sub_who = other_person(last, SUBSTANCE_RE)
+    if sub_who:  # v76 "พ่อกินเหล้าทุกคืน" -> เดิมคำใบ้บอกว่าผู้ใช้ดื่มเอง บอทถามว่าผู้ใช้รับมือกับอะไร
+        hints.append(f"{sub_who}ของผู้ใช้ (ไม่ใช่ตัวผู้ใช้) ดื่มเหล้า/ใช้สาร: ถามว่าผู้ใช้รู้สึกยังไง และปลอดภัยไหมเวลาเขาเมา")
+    elif SUBSTANCE_RE.search(last):  # v73 กินเหล้าทุกคืนเพื่อให้หลับ -> บอทไม่แสดงความห่วงใย
         hints.append("ผู้ใช้ใช้เหล้า/สารเพื่อรับมือ: ไม่ตัดสิน บอกเบาๆ ว่าเป็นห่วงสุขภาพ แล้วถามว่ากำลังรับมือกับเรื่องอะไรอยู่")
     if SEE_DOCTOR_Q_RE.search(last):  # v73 "ควรไปหาหมอไหม" -> บอทให้เลือกแทนการตอบ
         hints.append("ผู้ใช้ถามว่าควรไปหาหมอไหม: ตอบตรงๆ ว่าควรไปครับ เป็นการดูแลตัวเองที่ดี เริ่มได้ที่โรงพยาบาลใกล้บ้าน หรือโทร 1323 ก่อน")
@@ -800,6 +820,7 @@ def _tidy(p: str) -> str:
     p = re.sub(r"\sเช่น\s(หรือ|และ)", r" \1", p)  # v71 ตัวอย่างหาย: "...ที่ไม่กดดัน เช่น หรือชวนทำกิจกรรม..."
     p = re.sub(r'(ครับ|ค่ะ|คะ|นะ)(["”])\s?ครับ$', r"\1\2", p)  # v71 '"...ดูครับ" ครับ'
     p = re.sub(r"(ปี|เดือน|อาทิตย์|ครั้ง|ชั่วโมง)น\1น?หนึ่ง", r"\1หนึ่ง", p)  # v74 ผู้ใช้พิมพ์ "ปีนึง" -> AI ลอกเป็น "ปีนปีนหนึ่ง"
+    p = re.sub(r"(ครับ|นะ|ค่ะ),\s", r"\1 ", p)  # v76 "...ดูครับ, หรือลอง..."
     q = NOMINAL_OPEN_RE.sub("", p, count=1)
     if q != p and len(q.replace(" ", "")) >= 12:
         p = q
@@ -978,7 +999,7 @@ def no_known_time_q(parts: list[str], history: list[dict]) -> list[str]:
 
 
 ORPHAN_CHOICE_RE = re.compile(r"^(แล้ว)?(คุณ)?(อยาก)?(จะ)?(ลอง)?(ทำ(ตาม)?)?(วิธี|ทาง|อัน|แบบ)ไหน(ก่อน)?(ดี)?(ครับ|คะ)?\s?\??$")
-OPTION_HINT_RE = re.compile(r"ลอง|หรือ|โทร|วิธี|เริ่ม|ทำได้|ช่วยได้")
+OPTION_HINT_RE = re.compile(r"หรือ|อย่างแรก|อย่างที่สอง|อีกวิธี|อีกอย่าง|วิธีที่\s?\d|\d\.\s|แบบแรก|ทางแรก")  # v76 ต้องมีมากกว่า 1 ทาง
 
 
 def no_orphan_choice_q(parts: list[str]) -> list[str]:
@@ -1018,12 +1039,13 @@ LOW_GRADE_PARTS = ["ฟังดูไม่ได้ดีใจจริงๆ
 
 EAT_RISK_PARTS = ["ผมเป็นห่วงสุขภาพคุณนะครับ การกินน้อยมากแบบนี้ทำให้ร่างกายขาดสารอาหาร และอาจกระทบทั้งแรงและอารมณ์ได้",
                   "ตอนนี้คุณรู้สึกยังไงกับร่างกายตัวเองบ้างครับ"]
-WEIGHT_CHEER_RE = re.compile(r"น่าดีใจ|ยินดี|เก่งมาก|ทำได้ดี|ภูมิใจ|สำเร็จ|เยี่ยม")
+WEIGHT_CHEER_RE = re.compile(r"น่าดีใจ|ยินดี|เก่งมาก|ทำได้ดี|ภูมิใจ|สำเร็จ|เยี่ยม|ลด(น้ำหนัก)?(ได้|ไป).{0,30}(ดีใจ|เป็นเรื่องดี|ดีมาก)|ผอมลง.{0,10}(ดีใจ|ดีมาก)")  # v76 "การลดน้ำหนักได้ 5 โลเป็นเรื่องที่คุณดีใจมากๆ"
 
 
 def no_cheer_eat_risk(parts: list[str], history: list[dict]) -> list[str]:
     """v73 อดอาหาร/กินวันละมื้อแล้วดีใจที่น้ำหนักลด -> ไม่ชม แต่บอกว่าเป็นห่วงสุขภาพ"""
-    if not EAT_RISK_RE.search(" ".join(history_users(history)[-3:])):
+    recent = " ".join(history_users(history)[-3:])
+    if not EAT_RISK_RE.search(recent) or other_person(recent, EAT_RISK_RE):  # v76 คนอื่นอดอาหาร -> ไม่ใช้ประโยค "ห่วงสุขภาพคุณ"
         return parts
     keep = [p for p in parts if not WEIGHT_CHEER_RE.search(p)]
     if len(keep) == len(parts):
@@ -1178,7 +1200,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(DIAGNOSE_PARTS), "reply_parts": list(DIAGNOSE_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
-                "topic": draft.get("topic"), "model_name": f"v75-issues+{prov}", "model_version": "diagnose-rule"}
+                "topic": draft.get("topic"), "model_name": f"v76-issues+{prov}", "model_version": "diagnose-rule"}
     if OFFTOPIC_RE.search(last) and not FEEL_HINT_RE.search(last):  # v55 ขอเรื่องนอกหน้าที่ -> ไม่ให้ LLM แต่งร้าน/คำตอบการบ้าน
         parts = list(OFFTOPIC_PARTS) if OFFTOPIC_PARTS[0] not in said_ai else [OFFTOPIC_AGAIN]
         if known:
@@ -1186,7 +1208,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "off_topic",
-                "topic": draft.get("topic"), "model_name": f"v75-issues+{prov}", "model_version": "offtopic-rule"}
+                "topic": draft.get("topic"), "model_name": f"v76-issues+{prov}", "model_version": "offtopic-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -1194,7 +1216,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v75-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v76-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -1288,4 +1310,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v75-issues+{prov}", "model_version": model}
+            "model_name": f"v76-issues+{prov}", "model_version": model}
