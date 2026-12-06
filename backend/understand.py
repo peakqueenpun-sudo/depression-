@@ -125,10 +125,14 @@ def remember(history: list[dict], issues: list[str], main: int) -> None:
             _memo.popitem(last=False)
 
 
+NO_FEEL_RE = re.compile(r"\|\s*\(?(ไม่(มี)?(ความรู้สึก)?(ระบุ|ชัด|ทราบ)|ไม่รู้(ความรู้สึก|สึก)?|ไม่ได้บอก)[^|]*$")
+
+
 def _clean_issues(items) -> list[str]:
     if not isinstance(items, list):
         return []
     out = [ISSUE_NUM_RE.sub("", FOREIGN_RE.sub("", " ".join(str(i).split())))[:120] for i in items if str(i).strip()]
+    out = [NO_FEEL_RE.sub("| -", it) for it in out]
     seen, uniq = set(), []
     for it in out:  # เรื่องเดียวกันแต่คนละความรู้สึก -> เก็บข้อแรก
         key = it.split("|")[0].strip()
@@ -153,7 +157,7 @@ def same_issue(a: str, b: str) -> bool:
 
 ISSUES_MAX = 4
 REQUEST_ISSUE_RE = re.compile(r"ขอ(คำ)?แนะนำ|ต้องการ(คำแนะนำ|วิธี)|ขอวิธี|ควรทำ|ทำ(ยังไง|ไง|อย่างไร)ดี|ถามวิธี|หาทางออก|อยากได้(คำแนะนำ|วิธี)|"
-                              r"^อยาก(คืนดี|เริ่ม|รู้|ได้|ปรับความเข้าใจ|ขอโทษ|คุยกับ)|^ควร|(ยังไง|อย่างไร|ไง)ดี|"
+                              r"^อยาก(คืนดี|เริ่ม|รู้|ได้|ปรับความเข้าใจ|ขอโทษ|คุยกับ|ทัก|ถาม|บอก|ลอง)|^ควร|^ถ้า|(ยังไง|อย่างไร|ไง)ดี|"
                               r"ไม่รู้จะ(ทำ|เริ่ม|พูด|แก้)|^(ถาม|ปรึกษา)ว่า")
 
 
@@ -167,7 +171,7 @@ SPLIT_SYSTEM = (
     'ตอบ JSON เท่านั้น: {"events": ["..."]}'
 )
 SYMPTOM_ONLY_RE = re.compile(r"^(ช่วงนี้|ตอนนี้|วันนี้|เทอมนี้|ปีนี้|อาทิตย์นี้|เดือนนี้)?(รู้สึก)?(เหมือน)?(เสียใจ|ร้องไห้|นอนไม่หลับ|เหนื่อย|เครียด|ไม่มีความสุข|เศร้า|กังวล|ท้อ|หมดแรง|ไม่สบายใจ|แย่|ไม่ไหว|กลัว|โกรธ|เบื่อ|"
-                             r"ไม่อยาก(ไป|ทำ|ตื่น|เรียน|อยู่บ้าน|เจอ|คุย)|ทุกอย่าง|หมดไฟ|ไม่มีแรง|ปวด(หัว|ท้อง)|กินไม่ได้|กินไม่ลง|ไม่มีใครเข้าใจ|ว่างเปล่า|หมดหวัง)")
+                             r"ไม่อยาก|อยู่คนเดียว|โดดเดี่ยว|ทุกอย่าง|หมดไฟ|ไม่มีแรง|ปวด(หัว|ท้อง)|กินไม่ได้|กินไม่ลง|ไม่มีใครเข้าใจ|ว่างเปล่า|หมดหวัง)")
 # รายละเอียดเพิ่มของเรื่องเดิม ("งานนั้นทำมาสองเดือน") ไม่ใช่เรื่องใหม่
 # ประเด็นที่พูดถึงบอทหรือบทสนทนาเอง ("ผู้ใช้ถามว่า AI เป็นคนจริงไหม" "ตอบไม่รู้เรื่อง") ไม่ใช่ปัญหาของผู้ใช้
 META_ISSUE_RE = re.compile(r"ผู้ใช้|บอท|(?<![A-Za-z])AI(?![A-Za-z])|ถามว่า|ตอบ(อะไร)?ไม่รู้เรื่อง|ตอบไม่ตรง|ไม่เข้าใจที่(เรา|พูด)|^ช่างมัน|^ไม่เป็นไร")
@@ -176,6 +180,7 @@ IDENTITY_Q_RE = re.compile(r"(เป็น|คือ)(คน|มนุษย์|
                            r"คุยกับคนจริง|มีคนตอบ|คนพิมพ์(ตอบ)?(หรือ|ไหม|มั้ย)", re.I)
 IDENTITY_ACK_RE = re.compile(r"(?<![A-Za-z])AI(?![A-Za-z])|เอไอ|แชทบอท|ไม่ใช่คน", re.I)
 IDENTITY_LINE = "ผมเป็น AI แชทบอทชื่อใจดีครับ ไม่ใช่คนจริงและไม่ใช่หมอ แต่ตั้งใจฟังทุกเรื่องที่คุณอยากเล่านะครับ"
+ROLE_RE = re.compile(r"^(ตัว)?(เรา|ผม|หนู|ฉัน|ตัวเอง)?เป็น(ครู|นักเรียน|นักศึกษา|เด็ก|ผู้หญิง|ผู้ชาย|ลูก)")
 DETAIL_RE = re.compile(r"^(งาน|เรื่อง|คน|ของ|รูป|โพสต์|อัน|ที่)(นั้น|นั่น|นี้)")
 
 
@@ -244,7 +249,7 @@ def ground_new(got: dict, history: list[dict], known: tuple | None) -> dict:
         g = _grams(what)
         if g and len(g & users) / len(g) < 0.4:
             bad = True  # คำส่วนใหญ่ไม่มีในข้อความผู้ใช้ = แต่งเพิ่ม
-        elif REQUEST_ISSUE_RE.search(what) or REQUEST_ISSUE_RE.search(it.split("|", 1)[-1]) or META_ISSUE_RE.search(what):
+        elif REQUEST_ISSUE_RE.search(what) or REQUEST_ISSUE_RE.search(it.split("|", 1)[-1]) or META_ISSUE_RE.search(what) or ROLE_RE.search(what):
             bad = True  # คำขอ / พูดถึงบอท ไม่ใช่ปัญหา
         elif later and (_symptom_only(what) or DETAIL_RE.search(what)):
             bad = True  # อาการ/รายละเอียดของเรื่องเดิม
@@ -318,6 +323,29 @@ def add_split(got: dict, known: tuple | None, events: list[str]) -> dict:
 CORRECT_MSG_RE = re.compile(r"^\s*(ไม่ใช่|ไม่ได้|ผิด|เข้าใจผิด|คนละ)")
 ACK_RE = re.compile(r"ขอโทษ|เข้าใจผิด|เข้าใจแล้ว|อ๋อ|ขอบคุณที่บอก")
 HEAVIEST_RE = re.compile(r"หนัก(ใจ)?(ที่)?สุด|แย่ที่สุด|เจ็บที่สุด|ที่ทำให้.{0,10}มากที่สุด|เรื่องหลักคือ|จริงๆ\s?(แล้ว)?(เรื่อง|ที่)")
+
+
+SUMMARY_RE = re.compile(r"สรุป(ให้|หน่อย|ที|ให้ฟัง|ว่า)|(คุย|เล่า)อะไร(กัน)?ไป(แล้ว)?บ้าง|(มี|เจอ)(ปัญหา|เรื่อง)อะไร(อยู่)?บ้าง")
+UNASKED_ADVICE_RE = re.compile(r"^(ลอง|เริ่มจาก|แนะนำ)|อย่างแรก|เช่น\s")
+
+
+def history_users(history: list[dict]) -> list[str]:
+    return [m["content"] for m in history if m["sender"] == "user"]
+
+
+def summary_parts(issues: list[str], main: int) -> list[str]:
+    """สรุปจากประเด็นที่จำไว้ (ตรงกับที่ผู้ใช้เล่าจริง) เป็นประโยคเดียว ไม่ทำเป็นลิสต์
+    main = -1 -> ไม่บอกว่าเรื่องไหนหนักสุด (บอกเฉพาะเมื่อผู้ใช้เคยบอกเอง)"""
+    whats = [i.split("|")[0].strip()[:45] for i in issues if i.split("|")[0].strip()]
+    if len(whats) == 1:
+        first = f"จากที่คุณเล่ามา ตอนนี้เรื่องที่หนักใจคือ{whats[0]}ครับ"
+    else:
+        first = f"จากที่คุณเล่ามา ตอนนี้มี {len(whats)} เรื่องครับ คือ" + " ".join(whats[:-1]) + " และ" + whats[-1]
+        if 0 <= main < len(whats):
+            first += f" โดยเรื่องที่หนักสุดน่าจะเป็น{whats[main]}ครับ"
+        else:
+            first += "ครับ"
+    return [first[:MAX_PART_CHARS], "สรุปตรงไหนไม่ตรงบอกผมได้เลยนะครับ แล้วอยากคุยต่อจากเรื่องไหนก่อนครับ"]
 
 
 def merge_known(got: dict, known: tuple | None) -> dict:
@@ -398,7 +426,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50"):
+    if mode in ("v47", "v48", "v49", "v50", "v51"):
         return prov != "none"
     return prov == "ollama"
 
@@ -438,7 +466,9 @@ def _convo(history: list[dict]) -> list[str]:
 
 
 def wants_advice(text: str, draft: dict) -> bool:
-    return draft.get("intent") == "advice" or bool(ADVICE_RE.search(text or ""))
+    """v51: ดูจากคำของผู้ใช้เท่านั้น (ระบบกฎติดป้าย advice ให้ "เป็นครูประจำชั้น ม.2" เพราะแม่แบบครูหลายบทบาท -> LLM แนะนำทั้งที่ไม่ได้ขอ)"""
+    from .chatbot import is_advice_request
+    return bool(ADVICE_RE.search(text or "")) or is_advice_request(text or "")
 
 
 def draft_trusted(draft: dict) -> bool:
@@ -763,6 +793,14 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     meta["rag_refs"] = [r["id"] for r in refs]
     t0 = time.perf_counter()
     known = recall(history)
+    if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
+        told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
+        parts = summary_parts(known[0], known[1] if told else -1)
+        remember(history, known[0], known[1])
+        return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
+                "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
+                "split_added": [], "intent": "summary", "topic": draft.get("topic"),
+                "model_name": f"v51-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -817,6 +855,13 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     parts = list(got["parts"])
     if (got.get("fixes") or got["want"] == "correct") and CORRECT_MSG_RE.search(last) and not ACK_RE.search(" ".join(parts)):
         parts[0] = "ขอโทษครับ ผมเข้าใจผิดไปเอง " + parts[0]  # v50: ผู้ใช้แก้ความเข้าใจ แต่คำตอบไม่รับรู้ -> ขอโทษสั้นๆ ก่อน
+    if SUMMARY_RE.search(last) and got["issues"]:  # ยังไม่มีประเด็นที่จำไว้ (เซิร์ฟเวอร์เพิ่งเปิด) -> สรุปจากที่ LLM แยกได้
+        told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])  # ผู้ใช้เคยบอกเองว่าเรื่องไหนหนักสุด
+        parts = summary_parts(got["issues"], got["main"] if told else -1)  # v51
+    elif not wants_advice(last, draft) and len(history_users(history)) <= 1:
+        calm = [p for p in parts if not UNASKED_ADVICE_RE.search(p)]
+        if calm and len(" ".join(calm)) >= 40:
+            parts = calm  # v51 ข้อความแรกยังไม่ได้ขอวิธี -> รับฟังก่อน ไม่แนะนำ
     if IDENTITY_Q_RE.search(last) and not IDENTITY_ACK_RE.search(" ".join(parts)):
         parts = [IDENTITY_LINE] + parts[:2]  # v50: ถามว่าคุยกับคนจริงไหม -> บอกตรงๆ ว่าเป็น AI ไม่ใช่หมอ
     parts = keep_safety(parts, draft)
@@ -831,4 +876,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v50-issues+{prov}", "model_version": model}
+            "model_name": f"v51-issues+{prov}", "model_version": model}

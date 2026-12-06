@@ -11,6 +11,7 @@
 แก้เนื้อหาคำแนะนำได้ที่ KNOWLEDGE ด้านล่าง (ทุกหัวข้อมี 5 ช่อง: kw, feel, worth, options, questions)
 """
 import itertools
+import re
 import random
 
 from .root_cause import detect_root_cause
@@ -44,7 +45,7 @@ LAYOUT_LIMITS = {
     "one_long": (1, MAX_LONG_CHARS),
 }
 # เลขเวอร์ชันของแชทบอท ใช้ตรวจว่าเครื่องเรารันโค้ดชุดล่าสุดจริง (ขึ้นในเทอร์มินัลตอนเปิดเซิร์ฟเวอร์ และใน /api/health)
-CHATBOT_BUILD = "v50-issues"
+CHATBOT_BUILD = "v51-issues"
 
 # ---------------------------------------------------------------------
 # คลังความรู้ต่อหัวข้อ
@@ -1984,6 +1985,9 @@ def _build_reply(history: list[dict], sentiment: str, used_replies: set | None =
 
     advice = is_advice_request(last)
     short = len(last_l) <= 12
+    if not advice and not short and len(last_l) <= 30 and any(w in last_l for w in THANKS_WORDS) \
+            and not re.search(r"แต่|ยัง|ไม่|\?|ทำไม|เพราะ", last_l):
+        short = True  # v51 ขอบคุณ + คำปิดท้ายสั้นๆ ("ขอบคุณนะ จะลองดู") -> ตอบรับคำขอบคุณ
 
     # v23 ไม่ใช้คลังประโยคตายตัวแล้ว บอทอ่านเรื่องจากข้อความผู้ใช้แล้วประกอบคำตอบเอง (story.py)
     st = story_mod.understand(history)
