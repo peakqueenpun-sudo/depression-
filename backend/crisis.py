@@ -158,6 +158,21 @@ def _means_and_intent(norm_text: str) -> str | None:
     return None
 
 
+# v62 "ลาก่อน" ที่ฟังเหมือนบอกลาจริง (ผู้ใช้อนุมัติ 6 ธ.ค. 2026): มีคำแสดงว่าจากไปจริง หรือมีคำแสดงความทุกข์ในข้อความเดียวกัน
+# "ลาก่อน" เฉยๆ / ลาไปนอน / พรุ่งนี้คุยใหม่ = ลาปกติ ไม่นับ
+_FAREWELL_FINAL_RE = re.compile(r"จะไปแล้ว|ไปแล้วนะ|ทุกคน|ตลอดไป|ไม่ต้องห่วง|ขอโทษ|ที่ผ่านมา|ครั้งสุดท้าย|ไม่ต้องตามหา|ฝากดูแล|โลกนี้")
+_FAREWELL_OK_RE = re.compile(r"นอน|พรุ่งนี้|คุยใหม่|ไว้คุย|ไว้เจอ|เจอกัน|เดี๋ยว|อาบน้ำ|กินข้าว|ไปเรียน|ไปทำงาน|ไปโรงเรียน|ทำการบ้าน|เกม|ตอนเย็น|เสาร์|อาทิตย์หน้า")
+
+
+def _farewell(text: str) -> str | None:
+    t = _normalize(text)
+    if "ลาก่อน" not in t or _FAREWELL_OK_RE.search(t):
+        return None
+    if _FAREWELL_FINAL_RE.search(t) or _find(text, DISTRESS_KEYWORDS):
+        return "ลาก่อน+บอกลา"
+    return None
+
+
 def detect_crisis_keyword(text: str) -> dict:
     """ด่านที่ 1: keyword อย่างเดียว คืน {'level', 'matched'}"""
     text = strip_denial(text)  # v33 ตัดวลีปฏิเสธออก (ดู DENIAL_PHRASES)
@@ -171,7 +186,7 @@ def detect_crisis_keyword(text: str) -> dict:
     cleaned = text or ""
     for phrase in MODERATE_EXCEPTIONS:
         cleaned = cleaned.replace(phrase, " ")
-    hit = _find(cleaned, CRISIS_MODERATE_KEYWORDS) or _find(cleaned, _MODERATE_EXTRA)
+    hit = _find(cleaned, CRISIS_MODERATE_KEYWORDS) or _find(cleaned, _MODERATE_EXTRA) or _farewell(text)
     if hit:
         return {"level": "MODERATE", "matched": hit}
     return {"level": "NONE", "matched": None}
