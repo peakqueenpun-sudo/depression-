@@ -248,6 +248,41 @@ MODEL_LEAK_RE = re.compile(r"แบบจำลองภาษา|โมเด�
                            r"(ผม|ฉัน)(เป็น|คือ|ใช้)\S{0,15}\s?(Gemma|Gemini|ChatGPT|GPT|Claude|Llama)", re.I)
 
 
+_TH_MARK = set(chr(c) for c in list(range(0x0E30, 0x0E3B)) + list(range(0x0E45, 0x0E4F)) if chr(c) != "\u0E2F")
+_TH_LEAD = set("เแโใไ")
+
+
+def fix_stutter(parts: list[str], users: str) -> list[str]:
+    """v92 AI ลอกคำของผู้ใช้แล้วพยางค์ซ้ำติดกัน ("มาปีนึง" -> "มาปีนปีนึง", "3 ปีแล้ว" -> "3 ปีแล้วแล้ว") = "คำแปลกๆ" ที่ผู้ใช้เจอ
+    แก้เฉพาะเมื่อ: ซ้ำติดกันเป๊ะ เริ่มที่ตัวอักษรเต็ม (ไม่ใช่สระ/วรรณยุกต์) ตัดแล้วตรงกับข้อความผู้ใช้ และแบบที่ซ้ำไม่มีในข้อความผู้ใช้
+    (คำซ้ำที่ถูกต้อง เช่น "ที่ที่บ้าน" จึงไม่โดน)"""
+    u = re.sub(r"\s+", "", users or "")
+    if not u:
+        return parts
+    out = []
+    for p in parts:
+        changed = True
+        while changed:
+            changed = False
+            for i in range(1, len(p) - 3):
+                if p[i] in _TH_MARK or p[i - 1] in _TH_LEAD:
+                    continue
+                for L in (2, 3, 4, 5, 6):
+                    rem = p[i:i + L]
+                    if len(rem) < L or p[i + L:i + 2 * L] != rem or not re.fullmatch(r"[\u0E00-\u0E7F]+", rem):
+                        continue
+                    cand = p[:i] + p[i + L:]
+                    fixed = re.sub(r"\s+", "", cand[max(0, i - 4):i + L + 2])
+                    orig = re.sub(r"\s+", "", p[max(0, i - 4):i + 2 * L + 2])
+                    if len(fixed) >= 6 and fixed in u and orig not in u:
+                        p, changed = cand, True
+                        break
+                if changed:
+                    break
+        out.append(p)
+    return out
+
+
 def no_model_leak(parts: list[str]) -> list[str]:
     out, added = [], False
     for p in parts:
@@ -514,7 +549,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76", "v77", "v78", "v79", "v80", "v81", "v82", "v83", "v84", "v85", "v86", "v87", "v88", "v89", "v90", "v91"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76", "v77", "v78", "v79", "v80", "v81", "v82", "v83", "v84", "v85", "v86", "v87", "v88", "v89", "v90", "v91", "v92"):
         return prov != "none"
     return prov == "ollama"
 
@@ -1464,7 +1499,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(PING_PARTS), "reply_parts": list(PING_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "ping",
-                "topic": draft.get("topic"), "model_name": f"v91-issues+{prov}", "model_version": "ping-rule"}
+                "topic": draft.get("topic"), "model_name": f"v92-issues+{prov}", "model_version": "ping-rule"}
     if DIAGNOSE_RE.search(last) and DIAGNOSE_PARTS[0] not in said_ai:  # v52 ขอให้วินิจฉัย -> ตอบตรงๆ ไม่ให้ LLM เดา
         dparts = list(DIAGNOSE_PARTS)
         if SELF_TEST_RE.search(last):  # v81 "มีแบบทดสอบไหม" -> เดิมไม่ตอบเรื่องแบบทดสอบเลย
@@ -1474,7 +1509,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(dparts), "reply_parts": dparts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
-                "topic": draft.get("topic"), "model_name": f"v91-issues+{prov}", "model_version": "diagnose-rule"}
+                "topic": draft.get("topic"), "model_name": f"v92-issues+{prov}", "model_version": "diagnose-rule"}
     if OFFTOPIC_RE.search(last) and not FEEL_HINT_RE.search(last):  # v55 ขอเรื่องนอกหน้าที่ -> ไม่ให้ LLM แต่งร้าน/คำตอบการบ้าน
         parts = list(OFFTOPIC_PARTS) if OFFTOPIC_PARTS[0] not in said_ai else [OFFTOPIC_AGAIN]
         if known:
@@ -1482,7 +1517,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "off_topic",
-                "topic": draft.get("topic"), "model_name": f"v91-issues+{prov}", "model_version": "offtopic-rule"}
+                "topic": draft.get("topic"), "model_name": f"v92-issues+{prov}", "model_version": "offtopic-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -1490,7 +1525,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v91-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v92-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -1558,6 +1593,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     if IDENTITY_Q_RE.search(last) and not IDENTITY_ACK_RE.search(" ".join(parts)):
         parts = [IDENTITY_LINE] + parts[:2]  # v50: ถามว่าคุยกับคนจริงไหม -> บอกตรงๆ ว่าเป็น AI ไม่ใช่หมอ
     parts = no_model_leak(parts)  # v85
+    parts = fix_stutter(parts, " ".join(history_users(history)))  # v92
     parts = not_your_fault(parts, history)  # v52
     parts = no_asking_who(parts, history)  # v52
     parts = no_cheer_low_grade(parts, history)  # v71
@@ -1591,4 +1627,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v91-issues+{prov}", "model_version": model}
+            "model_name": f"v92-issues+{prov}", "model_version": model}
