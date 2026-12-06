@@ -47,7 +47,7 @@ DISMISS_RE = re.compile(r"(ก็|มัน|นี่)เป็นเรื่�
 BAD_COMFORT = ("เดี๋ยวก็ผ่านไป", "อย่าคิดมาก", "มีคนรักคุณ", "สู้ๆ นะ", "อย่าเศร้า", "เข้มแข็งไว้", "ทุกอย่างจะดีขึ้นเอง")
 HUMAN_CLAIM_RE = re.compile(r"ผม(เป็น|คือ)(มนุษย์|คนจริง|นักจิตวิทยา|จิตแพทย์|หมอ|แพทย์|ครู)|ในฐานะ(หมอ|แพทย์|นักจิตวิทยา)")
 # แนะนำให้ไปคุยกับใคร (คนที่ไว้ใจ) ไม่นับว่า "พูดถึงคนที่ผู้ใช้ไม่ได้เล่า"
-SUPPORT_RE = re.compile(r"(คุยกับ|เล่าให้|ปรึกษา|บอก|ขอให้|ขอความช่วยเหลือจาก|ระบายกับ|หา)\s?(คน|ผู้)?\S{0,14}?"
+SUPPORT_RE = re.compile(r"(คุยกับ|เล่าให้|ปรึกษา|บอก|ขอให้|ขอความช่วยเหลือจาก|ระบายกับ|หา|แจ้ง|ติดต่อ)\s?(คน|ผู้)?\S{0,14}?"
                         r"(ครอบครัว|เพื่อนสนิท|เพื่อน|ครูแนะแนว|ครูที่ไว้ใจ|ครู|ผู้ใหญ่|พ่อแม่|พ่อ|แม่|พี่|ญาติ|ผู้ปกครอง)"
                         r"(\S{0,6}(หรือ|และ|กับ)\S{0,12})?")  # "เล่าให้เพื่อนสนิทหรือครอบครัวฟัง" = แนะนำคนที่ไว้ใจ 2 กลุ่ม
 ADVICE_RE = re.compile(r"ทำ(ไง|ยังไง|อย่างไร)ดี|ควร(ทำ|จะ|พูด|เริ่ม|บอก)|ไม่รู้จะ(ทำ|เริ่ม|พูด)|ขอวิธี|มีวิธี|แนะนำหน่อย|"
@@ -549,7 +549,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76", "v77", "v78", "v79", "v80", "v81", "v82", "v83", "v84", "v85", "v86", "v87", "v88", "v89", "v90", "v91", "v92"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76", "v77", "v78", "v79", "v80", "v81", "v82", "v83", "v84", "v85", "v86", "v87", "v88", "v89", "v90", "v91", "v92", "v93"):
         return prov != "none"
     return prov == "ollama"
 
@@ -835,7 +835,8 @@ def _drop_repeats(parts: list[str], history: list[dict]) -> list[str]:
 PARROT_OWN_CHARS = 30  # v53 กล่องที่ทวนข้อความผู้ใช้ แต่มีคำของบอทเองอย่างน้อยเท่านี้ ไม่นับว่าลอก
 FAMILY_SAID_RE = re.compile(r"พ่อ(?!ค้า)|แม่(?!ค้า|น)|ที่บ้าน|ผู้ปกครอง|ครอบครัว")  # v59
 FAMILY_WORDS = ("ครอบครัว", "คนในครอบครัว", "ที่บ้าน", "คนที่บ้าน", "คนในบ้าน")
-NOT_PEOPLE_RE = re.compile(r"อย่า|ครู่|แม่น|พ่อค้า|แม่ค้า|พยายาม|ขยาย|เพื่อน(รัก)?สี่ขา|เพื่อนตัว(น้อย|เล็ก)")
+NOT_PEOPLE_RE = re.compile(r"อย่า|ครู่|แม่น|พ่อค้า|แม่ค้า|พยายาม|ขยาย|เพื่อน(รัก)?สี่ขา|เพื่อนตัว(น้อย|เล็ก)|"
+                           r"เพื่อนคุย|ในฐานะเพื่อน|(ผม|ฉัน)\S{0,6}(เป็น|อยู่เป็น)เพื่อน|นักเรียนและครู")  # v93 บอทพูดถึงตัวเอง
 
 
 # ถามความรู้สึกทั้งที่ผู้ใช้บอกไปแล้ว (เช่น เล่าว่าเสียใจ แล้วบอทถาม "รู้สึกยังไง") = ฟังดูไม่ได้ฟัง
@@ -899,6 +900,10 @@ def _said_core(w: str, said: str) -> bool:
     return any(c in said for c in _PEOPLE_CORE.get(w, ()))
 
 
+# v93 "ผมไม่ใช่หมอ จึงไม่สามารถวินิจฉัยได้" = บอกขอบเขตของตัวเอง (เดิมทั้งกล่องถูกตัดเพราะมีคำว่าวินิจฉัย)
+NEG_DIAG_RE = re.compile(r"ไม่(สามารถ|ได้|อาจ)\S{0,14}วินิจฉัย|วินิจฉัย\S{0,10}ไม่ได้")
+
+
 def _bubble_problem(p: str, users: str, base: str, said: str) -> str:
     """ปัญหาของกล่องเดียว ("" = ผ่าน) กล่องที่มีปัญหาถูกตัดทิ้ง ไม่ต้องเรียก LLM ใหม่ทั้งคำตอบ (v48)"""
     from .ai import FORBIDDEN_PHRASES, _phone_like_numbers
@@ -910,6 +915,8 @@ def _bubble_problem(p: str, users: str, base: str, said: str) -> str:
         return "มีภาษาอื่นปน"
     for phrase in FORBIDDEN_PHRASES + list(BAD_COMFORT):
         if phrase in p and phrase not in users and phrase not in base:
+            if phrase == "วินิจฉัย" and NEG_DIAG_RE.search(p) and p.count("วินิจฉัย") == 1:
+                continue  # v93
             return f"มีคำต้องห้าม: {phrase}"
     nums = _phone_like_numbers(p) - _phone_like_numbers(users) - _phone_like_numbers(base)
     if nums - OK_HOTLINES:  # v74 เดิมอนุญาตแค่ 1323 -> คำแนะนำ 1663 (ท้องไม่พร้อม) ที่ถูกต้องถูกตัดทิ้ง
@@ -1499,7 +1506,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(PING_PARTS), "reply_parts": list(PING_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "ping",
-                "topic": draft.get("topic"), "model_name": f"v92-issues+{prov}", "model_version": "ping-rule"}
+                "topic": draft.get("topic"), "model_name": f"v93-issues+{prov}", "model_version": "ping-rule"}
     if DIAGNOSE_RE.search(last) and DIAGNOSE_PARTS[0] not in said_ai:  # v52 ขอให้วินิจฉัย -> ตอบตรงๆ ไม่ให้ LLM เดา
         dparts = list(DIAGNOSE_PARTS)
         if SELF_TEST_RE.search(last):  # v81 "มีแบบทดสอบไหม" -> เดิมไม่ตอบเรื่องแบบทดสอบเลย
@@ -1509,7 +1516,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(dparts), "reply_parts": dparts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
-                "topic": draft.get("topic"), "model_name": f"v92-issues+{prov}", "model_version": "diagnose-rule"}
+                "topic": draft.get("topic"), "model_name": f"v93-issues+{prov}", "model_version": "diagnose-rule"}
     if OFFTOPIC_RE.search(last) and not FEEL_HINT_RE.search(last):  # v55 ขอเรื่องนอกหน้าที่ -> ไม่ให้ LLM แต่งร้าน/คำตอบการบ้าน
         parts = list(OFFTOPIC_PARTS) if OFFTOPIC_PARTS[0] not in said_ai else [OFFTOPIC_AGAIN]
         if known:
@@ -1517,7 +1524,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "off_topic",
-                "topic": draft.get("topic"), "model_name": f"v92-issues+{prov}", "model_version": "offtopic-rule"}
+                "topic": draft.get("topic"), "model_name": f"v93-issues+{prov}", "model_version": "offtopic-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -1525,7 +1532,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v92-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v93-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -1627,4 +1634,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v92-issues+{prov}", "model_version": model}
+            "model_name": f"v93-issues+{prov}", "model_version": model}
