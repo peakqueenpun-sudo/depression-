@@ -1750,9 +1750,49 @@ async function renderSettings() {
         <button class="btn" id="withdraw-yes" type="button">ยืนยัน ถอนความยินยอม</button>
         <button class="btn btn-secondary" id="withdraw-no" type="button">ยกเลิก</button>
       </div>
-      <p class="subtitle" style="font-size:0.82rem">ถ้าอยากให้ลบข้อมูลที่เก็บไปแล้ว ติดต่อผู้พัฒนาโครงงาน</p>
+      <p class="subtitle" style="font-size:0.82rem">ถ้าอยากให้ลบข้อมูลที่เก็บไปแล้ว ใช้ "ลบบัญชีและข้อมูลของฉัน" ด้านล่าง</p>
     </div>`}
+    <h2>ลบบัญชี</h2>
+    <div class="card danger-card">
+      <p class="subtitle" style="margin-top:0">ลบบัญชีและข้อมูลทั้งหมดของคุณออกจากระบบถาวร: ผลแบบประเมิน ประวัติแชต บันทึกความรู้สึก ปฏิทิน
+        <strong>กู้คืนไม่ได้</strong> ถ้าอยากเก็บผลประเมินไว้ ดาวน์โหลดได้ที่หน้า "ประวัติ" ก่อน</p>
+      <button class="btn btn-danger-outline" id="delete-open" type="button">🗑️ ลบบัญชีและข้อมูลของฉัน</button>
+      <form id="delete-form" hidden>
+        <label class="checkbox-row" style="display:flex;gap:0.5rem;align-items:flex-start;margin:0.9rem 0">
+          <input type="checkbox" id="delete-research" checked />
+          <span>ลบข้อมูลที่เคยเก็บเพื่อวัดผลโครงงานด้วย (ข้อมูลที่ลบชื่อและอีเมลออกแล้ว)</span>
+        </label>
+        <div class="field"><label for="delete-pw">รหัสผ่านปัจจุบัน</label><input id="delete-pw" type="password" required autocomplete="current-password" /></div>
+        <div class="field"><label for="delete-confirm">พิมพ์คำว่า <strong>ลบบัญชี</strong> เพื่อยืนยัน</label><input id="delete-confirm" required autocomplete="off" /></div>
+        <p class="error-text" id="delete-error" hidden></p>
+        <button class="btn btn-danger" type="submit">ยืนยัน ลบถาวร</button>
+        <button class="btn btn-secondary" id="delete-cancel" type="button">ยกเลิก</button>
+      </form>
+    </div>
   `);
+  // v68 ลบบัญชีและข้อมูลของตัวเอง
+  const delForm = app.querySelector("#delete-form");
+  app.querySelector("#delete-open").addEventListener("click", (e) => { delForm.hidden = false; e.target.hidden = true; app.querySelector("#delete-pw").focus(); });
+  app.querySelector("#delete-cancel").addEventListener("click", () => { delForm.hidden = true; app.querySelector("#delete-open").hidden = false; });
+  delForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = app.querySelector("#delete-error"), btn = e.target.querySelector("button[type=submit]");
+    err.hidden = true;
+    if (app.querySelector("#delete-confirm").value.trim() !== "ลบบัญชี") { err.textContent = 'พิมพ์คำว่า "ลบบัญชี" ให้ถูกต้อง'; err.hidden = false; return; }
+    btn.disabled = true; btn.textContent = "กำลังลบ...";
+    try {
+      const data = await api("POST", "/users/me/delete", { password: app.querySelector("#delete-pw").value,
+        confirm: app.querySelector("#delete-confirm").value.trim(), delete_research: app.querySelector("#delete-research").checked });
+      const uid = state.user && state.user.user_id;
+      try {
+        if (uid) localStorage.removeItem("onboarding:" + uid);
+        localStorage.removeItem("research_choice");
+      } catch (ex) { /* ignore */ }
+      state.research = null;
+      showToast(data.message, 5000);
+      logout();
+    } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; btn.textContent = "ยืนยัน ลบถาวร"; }
+  });
   // v64 สร้างรหัสกู้คืนชุดใหม่
   app.querySelector("#recovery-form").addEventListener("submit", async (e) => {
     e.preventDefault();

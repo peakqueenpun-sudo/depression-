@@ -27,7 +27,7 @@ from .dialogues import answered_yes_to_check
 from . import research_log
 from . import reminders
 from . import admin
-from . import account_store, data_store, password_reset
+from . import account_delete, account_store, data_store, password_reset
 from .db import get_conn
 from .scoring import SEVERITY_LABEL_TH, score_assessment
 from .security import REMEMBER_DAYS, SHORT_DAYS, create_session, get_user_id_from_token, hash_password, now_iso, verify_password
@@ -283,6 +283,15 @@ def h_get_me(conn, user_id, params, body):
     user["must_change_password"] = bool(user["must_change_password"])
     user["has_recovery_code"] = bool(user["has_recovery_code"])
     return user
+
+
+def h_delete_me(conn, user_id, params, body):
+    """v68 ผู้ใช้ลบบัญชีและข้อมูลของตัวเอง (ดู backend/account_delete.py)"""
+    try:
+        return account_delete.delete_account(conn, user_id, body.get("password") or "", body.get("confirm") or "",
+                                             body.get("delete_research", True) is not False)
+    except account_delete.DeleteError as err:
+        raise ApiError(err.status, err.message)
 
 
 def h_update_me(conn, user_id, params, body):
@@ -908,6 +917,7 @@ ROUTES = [
     ("POST", r"^/api/admin/reset-password$", h_admin_reset_password, "admin", 200),
     ("GET", r"^/api/users/me$", h_get_me, True, 200),
     ("PATCH", r"^/api/users/me$", h_update_me, True, 200),
+    ("POST", r"^/api/users/me/delete$", h_delete_me, True, 200),
     ("GET", r"^/api/research/consent$", h_get_research_consent, True, 200),
     ("PUT", r"^/api/research/consent$", h_set_research_consent, True, 200),
     ("GET", r"^/api/assessments/questions$", h_questions, True, 200),
