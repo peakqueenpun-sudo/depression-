@@ -65,10 +65,12 @@ TOPIC_CHOICES = {k: v for k, v in TOPIC_CHOICES.items() if k in KNOWLEDGE}
 # ระบบส่วนนี้คงที่ทุกข้อความ -> Ollama เก็บผลคำนวณส่วนนี้ไว้ (prefix cache) ข้อความถัดไปไม่ต้องอ่านใหม่ ตอบได้เร็วขึ้น
 SYSTEM = (
     "คุณคือ 'ใจดี' แชทบอทรับฟังสำหรับนักเรียนและครูไทย (เป็น AI ไม่ใช่หมอ ไม่ใช่นักจิตวิทยา ไม่ใช่มนุษย์)\n"
-    "1) เข้าใจเรื่อง: issues = ปัญหาหรือเหตุการณ์ที่ผู้ใช้เล่า (ไม่เกิน 4 เรื่องใหม่ในข้อความล่าสุดต้องมีเสมอ ถ้าเกินตัดเรื่องเก่าที่เบาที่สุด) ข้อละ 'ใครทำอะไร | ความรู้สึก' "
-    "สั้นๆ ไม่เกิน 8 คำ จากที่ผู้ใช้เล่าเท่านั้น เรื่องเดียวกันรวมเป็นข้อเดียว คำขออย่าง 'ควรทำไงดี' ไม่ใช่ประเด็น ไม่ได้บอกว่าใครทำ ห้ามเดาว่าเป็นเพื่อน "
-    "ถ้าผู้ใช้แก้ความเข้าใจ (เช่น 'ไม่ใช่เพื่อน') ให้แก้ตามนั้นแต่คงเรื่องเดิมไว้\n"
-    "main = เลขประเด็นหลัก (เริ่ม 0) คือเรื่องที่ข้อความล่าสุดพูดถึง หรือที่ผู้ใช้บอกว่าหนักที่สุด\n"
+    "1) แยกประเด็น: 1 ข้อ = 1 เหตุการณ์ คนละคนทำหรือคนละเหตุการณ์ต้องแยกคนละข้อเสมอ แม้เล่ามาในประโยคเดียว "
+    "(เช่น 'พ่อแม่ทะเลาะ แล้วโดนเพื่อนแกล้ง เกรดก็ตก' = 3 ข้อ) ข้อละ 'ใครทำอะไร | ความรู้สึก' ไม่เกิน 8 คำ จากที่ผู้ใช้เล่าเท่านั้น ห้ามเดาว่าใครทำ\n"
+    "new = เฉพาะเรื่องที่ข้อความล่าสุดเพิ่งเล่าครั้งแรก ห้ามใส่เรื่องที่อยู่ในประเด็นที่เข้าใจไว้แล้ว ไม่มีเรื่องใหม่ให้ [] "
+    "(คำขอ เช่น 'ควรทำไงดี' และอาการจากเรื่องเดิม เช่น 'ร้องไห้ทุกคืน' ไม่ใช่เรื่องใหม่ / เหตุการณ์ใหม่ เช่น 'ไม่กล้าบอกครู' 'โดนครูดุ' คือเรื่องใหม่)\n"
+    "fix = ผู้ใช้แก้ความเข้าใจ (เช่น 'ไม่ใช่เพื่อน เป็นรุ่นพี่') ให้ [{\"i\": เลขข้อเดิม, \"to\": \"ข้อที่แก้แล้ว\"}] ไม่มีให้ []\n"
+    "main = เลขเรื่องหลักที่ข้อความล่าสุดพูดถึงหรือที่ผู้ใช้บอกว่าหนักสุด นับข้อเดิมก่อน แล้วข้อใน new ต่อท้าย\n"
     "want = ข้อความล่าสุดต้องการอะไร: vent (เล่า/ระบาย) advice (ถามว่าควรทำยังไง ขอวิธี ขอประโยค) ask (ถามข้อมูล) correct (บอกว่าบอทเข้าใจผิด) chat (คุยเล่น)\n"
     "2) reply ปกติ 2 กล่อง (advice ได้ 3) กล่องละ 1-2 ประโยคสั้น:\n"
     "- กล่องแรกตอบรับสิ่งใหม่ในข้อความล่าสุดด้วยรายละเอียดเฉพาะของผู้ใช้ ใช้คำของคุณเอง ห้ามลอกประโยคผู้ใช้ "
@@ -81,18 +83,20 @@ SYSTEM = (
     "น้ำเสียงรุ่นพี่ใจดีที่ตั้งใจฟัง พูดแบบแชทคุยกันจริง ประโยคสั้นเรียบง่าย ไม่ใช้ภาษาเขียนหรือคำแข็ง ('แน่ล่ะ' 'ย่อม' 'อย่างยิ่ง' 'ดังกล่าว') "
     "เรียกผู้ใช้ว่า 'คุณ' ลงท้าย 'ครับ' ร่างของระบบและแนวทางเป็นแค่ข้อมูลประกอบ ไม่ตรงเรื่องไม่ต้องใช้\n"
     "topic = หมวดของประเด็นหลัก เลือก 1 จาก: " + " ".join(f"{k}({v})" if v else k for k, v in TOPIC_CHOICES.items()) + " none(ไม่เข้าหมวดไหน)\n"
-    'ตอบ JSON เท่านั้น: {"issues": ["ใครทำอะไร | ความรู้สึก"], "main": 0, "want": "vent", "topic": "หมวด", "reply": ["กล่อง 1", "กล่อง 2"]}\n'
-    "ตัวอย่าง 1 ผู้ใช้: แฟนนอกใจไปคุยกับผู้หญิงคนอื่น แล้วผู้หญิงคนนั้นยังลงสตอรี่แซะเราอีก\n"
-    '{"issues": ["แฟนนอกใจ | เสียใจ", "ผู้หญิงคนนั้นลงสตอรี่แซะ | เจ็บใจ"], "main": 1, "want": "vent", "topic": "relationship", '
-    '"reply": ["แค่แฟนนอกใจก็เจ็บมากแล้ว ยังต้องมาเห็นเขาลงสตอรี่แซะอีก เหมือนโดนตอกย้ำสองต่อเลยนะครับ", "แฟนรู้เรื่องสตอรี่นี้ไหมครับ หรือคุณยังเก็บไว้คนเดียว"]}\n'
-    "ตัวอย่าง 2 ผู้ใช้: ทะเลาะกับเพื่อนสนิทเรื่องงานกลุ่ม ไม่คุยกันสามวันแล้ว ควรเริ่มคุยยังไงดี\n"
-    '{"issues": ["ทะเลาะกับเพื่อนสนิทเรื่องงานกลุ่ม | อึดอัด"], "main": 0, "want": "advice", "topic": "friend_drift", '
-    '"reply": ["สามวันที่ไม่ได้คุยกับเพื่อนสนิทคงอึดอัดน่าดูเลยครับ ที่อยากเริ่มก่อนก็ใจกว้างมากแล้ว", '
-    '"ลองทักสั้นๆ เช่น \\"เรื่องงานกลุ่มวันนั้นเราขอโทษนะ ยังอยากเป็นเพื่อนกันอยู่\\" หรือชวนไปกินข้าวแล้วค่อยคุยตอนสบายๆ ครับ", '
-    '"แบบไหนที่คุณกล้าลองมากกว่ากันครับ"]}\n'
-    "ตัวอย่าง 3 (มีประเด็นที่เข้าใจไว้แล้ว และข้อความล่าสุดไม่มีเรื่องใหม่) ผู้ใช้: ร้องไห้ทุกคืนเลย\n"
-    '{"issues": [], "main": 0, "want": "vent", "topic": "relationship", '
-    '"reply": ["ร้องไห้ทุกคืนแบบนี้ คงเหนื่อยทั้งใจทั้งตัวเลยนะครับ", "ตอนนี้มีใครที่รู้เรื่องนี้อยู่บ้างไหมครับ"]}'
+    'ตอบ JSON เท่านั้น: {"new": ["ใครทำอะไร | ความรู้สึก"], "fix": [], "main": 0, "want": "vent", "topic": "หมวด", "reply": ["กล่อง 1", "กล่อง 2"]}\n'
+    "ตัวอย่าง 1 ผู้ใช้: แฟนนอกใจ แล้วที่ทำงานก็โดนหัวหน้าด่าต่อหน้าคนอื่น ค่าเช่าก็ยังไม่มีจ่าย\n"
+    '{"new": ["แฟนนอกใจ | เสียใจ", "หัวหน้าด่าต่อหน้าคนอื่น | อับอาย", "ไม่มีเงินจ่ายค่าเช่า | กังวล"], "fix": [], "main": 0, "want": "vent", '
+    '"topic": "relationship", "reply": ["แฟนนอกใจ โดนหัวหน้าด่า แล้วยังเรื่องค่าเช่าอีก เจอพร้อมกันสามเรื่องคงหนักมากเลยนะครับ", '
+    '"ตอนนี้เรื่องไหนหนักใจที่สุดครับ"]}\n'
+    "ตัวอย่าง 2 ผู้ใช้: ทะเลาะกับเพื่อนสนิท ไม่คุยกันสามวันแล้ว ควรเริ่มคุยยังไงดี\n"
+    '{"new": ["ทะเลาะกับเพื่อนสนิท | อึดอัด"], "fix": [], "main": 0, "want": "advice", "topic": "friend_drift", '
+    '"reply": ["ไม่ได้คุยกันสามวันคงอึดอัดน่าดูเลยครับ", "ลองทักสั้นๆ ว่า \\"วันนั้นเราขอโทษนะ\\" หรือชวนไปกินข้าวแล้วค่อยคุยครับ", "แบบไหนที่คุณกล้าลองมากกว่ากันครับ"]}\n'
+    "ตัวอย่าง 3 ประเด็นที่เข้าใจไว้แล้ว: [0] หัวหน้าสั่งงานเพิ่ม | เหนื่อย ผู้ใช้: แฟนก็บ่นว่าไม่มีเวลาให้ ร้องไห้ทุกคืนเลย\n"
+    '{"new": ["แฟนบ่นว่าไม่มีเวลาให้ | น้อยใจ"], "fix": [], "main": 1, "want": "vent", "topic": "relationship", '
+    '"reply": ["งานก็ล้น แฟนยังบ่นอีก เหมือนโดนกดจากสองทางเลยนะครับ", "แฟนรู้ไหมครับว่าช่วงนี้งานหนักแค่ไหน"]}\n'
+    "ตัวอย่าง 4 ประเด็นที่เข้าใจไว้แล้ว: [0] เพื่อนเอาความลับไปบอกคนอื่น | เสียใจ ผู้ใช้: ไม่ใช่เพื่อน เป็นรุ่นพี่\n"
+    '{"new": [], "fix": [{"i": 0, "to": "รุ่นพี่เอาความลับไปบอกคนอื่น | เสียใจ"}], "main": 0, "want": "correct", "topic": "none", '
+    '"reply": ["ขอโทษครับ ผมเข้าใจผิดเอง คนที่เอาความลับไปบอกคือรุ่นพี่", "เขาสนิทกับคุณมากไหมครับ"]}'
 )
 
 
@@ -121,13 +125,184 @@ def remember(history: list[dict], issues: list[str], main: int) -> None:
             _memo.popitem(last=False)
 
 
+def _clean_issues(items) -> list[str]:
+    if not isinstance(items, list):
+        return []
+    out = [ISSUE_NUM_RE.sub("", FOREIGN_RE.sub("", " ".join(str(i).split())))[:120] for i in items if str(i).strip()]
+    seen, uniq = set(), []
+    for it in out:  # เรื่องเดียวกันแต่คนละความรู้สึก -> เก็บข้อแรก
+        key = it.split("|")[0].strip()
+        if len(key) >= 3 and key not in seen:
+            seen.add(key)
+            uniq.append(it)
+    return uniq[:ISSUES_MAX]
+
+
+def _grams(text: str) -> set:
+    t = "".join(text.split("|")[0].split())
+    return {t[i:i + 2] for i in range(len(t) - 1)}
+
+
+def same_issue(a: str, b: str) -> bool:
+    """เรื่องเดียวกัน (เขียนต่างกันเล็กน้อย): ส่วน 'ใครทำอะไร' ซ้อนกันมาก"""
+    ga, gb = _grams(a), _grams(b)
+    if not ga or not gb:
+        return False
+    return len(ga & gb) / min(len(ga), len(gb)) >= 0.7
+
+
+ISSUES_MAX = 4
+REQUEST_ISSUE_RE = re.compile(r"ขอ(คำ)?แนะนำ|ต้องการ(คำแนะนำ|วิธี)|ขอวิธี|ควรทำ|ทำ(ยังไง|ไง|อย่างไร)ดี|ถามวิธี|หาทางออก|อยากได้คำแนะนำ")
+
+
+# v49 ด่านแยกเรื่องซ้ำ: ข้อความยาวหลายท่อนแต่ได้เรื่องใหม่น้อยกว่าจำนวนท่อน -> ถาม LLM สั้นๆ อีกครั้งเฉพาะข้อความล่าสุด
+SPLIT_SYSTEM = (
+    "แยกข้อความของผู้ใช้เป็นเหตุการณ์ 1 ข้อ = 1 เหตุการณ์ คนละคนทำหรือคนละเรื่องต้องแยกข้อเสมอ "
+    "รูปแบบ 'ใครทำอะไร | ความรู้สึก' ไม่เกิน 8 คำ ใช้เฉพาะที่ผู้ใช้เล่า "
+    "ไม่ใส่ความรู้สึกหรืออาการล้วนๆ (เช่น เสียใจ ร้องไห้ นอนไม่หลับ เหนื่อย) และไม่ใส่คำขอ (เช่น ควรทำไงดี)\n"
+    'ตัวอย่าง ผู้ใช้: แม่บ่นทุกวัน แล้วที่ทำงานก็โดนหัวหน้าด่า เงินเดือนก็ไม่พอ -> '
+    '{"events": ["แม่บ่นทุกวัน | เบื่อ", "หัวหน้าด่า | เสียใจ", "เงินเดือนไม่พอ | กังวล"]}\n'
+    'ตอบ JSON เท่านั้น: {"events": ["..."]}'
+)
+SYMPTOM_ONLY_RE = re.compile(r"^(ช่วงนี้|ตอนนี้|วันนี้)?(รู้สึก)?(เสียใจ|ร้องไห้|นอนไม่หลับ|เหนื่อย|เครียด|ไม่มีความสุข|เศร้า|กังวล|ท้อ|หมดแรง|ไม่สบายใจ|แย่|ไม่ไหว|กลัว|โกรธ|เบื่อ)")
+
+
+def _segments(text: str) -> list[str]:
+    return [x for x in re.split(r"[\s,]+", text or "") if len(x) >= 6]
+
+
+LEAD_FILLER_RE = re.compile(r"^(แล้ว(ก็)?|ส่วน(เรา)?|และ|อีกเรื่อง(คือ)?|นอกจากนี้|ก็|พรุ่งนี้|เมื่อวาน|วันนี้|ตอนนี้|ช่วงนี้|เมื่อกี้|คืนนี้|ทุกวัน|ทุกคืน)+")
+TAIL_FILLER_RE = re.compile(r"(ด้วย|อีก|เลย|แล้ว|นะ|อะ|ครับ|ค่ะ)+$")
+REFER_RE = re.compile(r"^เรื่อง|^(สอน|ทำงาน|เรียน)อยู่|^(ตัว)?(เรา|ผม|หนู|ฉัน)?เป็น(ครู|นักเรียน|นักศึกษา|เด็ก|ผู้หญิง|ผู้ชาย|คน)|ที่สุด|หนักสุด|มากสุด|เหมือนกัน|เหมือนเดิม")
+
+
+def _clause(seg: str) -> str:
+    c = LEAD_FILLER_RE.sub("", seg)
+    c = TAIL_FILLER_RE.sub("", c)
+    return c.replace("ก็", "")
+
+
+def _covered(clause: str, issues: list[str]) -> bool:
+    g = _grams(clause)
+    if not g:
+        return True
+    for i in issues:
+        gi = _grams(i)
+        if gi and (len(g & gi) / len(g) >= 0.5 or len(g & gi) / len(gi) >= 0.7):
+            return True  # ท่อนนี้พูดถึงประเด็นนี้ หรือประเด็นนี้อยู่ในท่อนนี้เกือบทั้งหมด
+    return False
+
+
+def ground_new(got: dict, history: list[dict], known: tuple | None) -> dict:
+    """v49: เรื่องใหม่ที่ LLM ตอบมาต้องมาจากคำของผู้ใช้จริง (กัน LLM แต่งเรื่องตอนผู้ใช้แค่ขอวิธี)
+    และถ้ามีเรื่องเดิมอยู่แล้ว อาการล้วนๆ อย่าง 'ร้องไห้ทั้งวัน' ไม่นับเป็นเรื่องใหม่"""
+    if got.get("full") or not got.get("issues"):
+        return got
+    users = _grams(" ".join(m["content"] for m in history if m["sender"] == "user").replace("|", " "))
+    keep, gone = [], []
+    for it in got["issues"]:
+        what = it.split("|")[0]
+        g = _grams(what)
+        if g and len(g & users) / len(g) < 0.4:
+            gone.append(it)  # คำส่วนใหญ่ไม่มีในข้อความผู้ใช้ = แต่งเพิ่ม
+        elif known and known[0] and SYMPTOM_ONLY_RE.search(what.strip()):
+            gone.append(it)
+        else:
+            keep.append(it)
+    return dict(got, issues=keep, issues_dropped=gone) if gone else got
+
+
+def cover_check(last: str, got: dict, known: tuple | None) -> dict:
+    """v49: ข้อความเดียวเล่าหลายเรื่อง แต่ LLM รวมบางเรื่องหาย (เช่น 'โดนเพื่อนแกล้ง' ถูกรวมเข้ากับ 'เกรดตก')
+    -> ท่อนที่ยังไม่มีประเด็นไหนครอบคลุม เพิ่มเป็นประเด็นจากคำของผู้ใช้เอง (ไม่ต้องเรียก LLM เพิ่ม)"""
+    if os.environ.get("V49_COVER", "1") == "0" or got.get("full") or got.get("want") in ("correct", "chat", "ask"):
+        return got
+    new = list(got.get("issues") or [])
+    segs = _segments(last)
+    if len(new) < 2 or len(segs) <= len(new):
+        return got  # เฉพาะข้อความที่เล่าหลายเรื่องพร้อมกัน
+    have = list(known[0] if known and known[0] else []) + new
+    extra = []
+    for seg in segs:
+        c = _clause(seg)
+        if len(c) < 6 or SYMPTOM_ONLY_RE.search(c) or REQUEST_ISSUE_RE.search(c) or REFER_RE.search(c) or ADVICE_RE.search(c):
+            continue
+        if not _covered(c, have + extra):
+            extra.append(c[:60] + " | -")
+    if not extra:
+        return got
+    return dict(got, issues=new + extra, split_added=extra)
+
+
+def needs_split(last: str, got: dict) -> bool:
+    if os.environ.get("V49_SPLIT", "0") != "llm" or got.get("full") or got.get("want") in ("correct", "chat", "ask"):
+        return False
+    segs = _segments(last)
+    return len(segs) >= 2 and len(got.get("issues") or []) < len(segs) and len(last) >= 25
+
+
+def split_events(prov: str, last: str) -> list[str]:
+    from .select_adapt import call_llm_json
+    try:
+        out = call_llm_json(prov, SPLIT_SYSTEM, "ข้อความ: " + scrub(last), temperature=0.2, num_predict=150,
+                            timeout=float(os.environ.get("V49_SPLIT_TIMEOUT", "8")))
+    except Exception as err:  # noqa: BLE001  ด่านเสริม ล่มก็ไม่เป็นไร
+        print(f"v49 แยกเรื่องซ้ำไม่สำเร็จ: {type(err).__name__}: {err}")
+        return []
+    ev = _clean_issues(out.get("events") if isinstance(out, dict) else None)
+    return [e for e in ev if not SYMPTOM_ONLY_RE.search(e.split("|")[0].strip()) and not REQUEST_ISSUE_RE.search(e.split("|")[0])]
+
+
+def add_split(got: dict, known: tuple | None, events: list[str]) -> dict:
+    """เพิ่มเฉพาะเหตุการณ์ที่ยังไม่มีในประเด็นเดิมและในเรื่องใหม่ที่ LLM ตอบมา"""
+    have = list(known[0] if known and known[0] else []) + list(got.get("issues") or [])
+    extra = [e for e in events if not any(same_issue(e, h) for h in have)]
+    if not extra:
+        return got
+    return dict(got, issues=list(got.get("issues") or []) + extra, split_added=extra)
+
+
 def merge_known(got: dict, known: tuple | None) -> dict:
-    """LLM ตอบ issues ว่าง = ไม่มีอะไรเปลี่ยน -> ใช้ประเด็นที่จำไว้ / ตอบมา = รายการใหม่ทั้งหมด"""
-    if known and known[0] and not got.get("issues"):
-        got = dict(got, issues=list(known[0]), main=known[1] if got.get("main", 0) == 0 else got["main"])
-        if got["main"] >= len(got["issues"]):
-            got["main"] = known[1]
-    return got
+    """v49: LLM บอกแค่เรื่องใหม่ (new) และที่ต้องแก้ (fix) -> โค้ดสะสมรายการเอง LLM ไม่ต้องเขียนรายการเก่าซ้ำ จึงไม่ลืมเรื่องเก่า
+    รูปแบบเก่า (issues ทั้งรายการ) ว่าง = ไม่มีอะไรเปลี่ยน / มี = ใช้รายการใหม่"""
+    old = list(known[0]) if known and known[0] else []
+    old_main = known[1] if known else 0
+    main = got.get("main", 0)
+    if got.get("full", True):  # รูปแบบเก่า หรือเรียกตรงๆ โดยไม่ผ่าน validate
+        issues = got["issues"] or old
+        if not got["issues"]:
+            main = old_main if main == 0 else main
+    else:
+        issues = list(old)
+        for i, to in got.get("fixes") or []:
+            if 0 <= i < len(issues):
+                issues[i] = to
+        added = []
+        for it in got.get("issues") or []:
+            if any(same_issue(it, x) for x in issues):
+                continue  # เขียนเรื่องเดิมซ้ำมา -> ไม่นับเป็นเรื่องใหม่
+            if old and REQUEST_ISSUE_RE.search(it.split("|")[0]):
+                continue  # 'ขอคำแนะนำ' 'ควรทำไงดี' เป็นคำขอ ไม่ใช่ปัญหา
+            issues.append(it)
+            added.append(len(issues) - 1)
+        if not got.get("issues") and main >= len(issues):
+            main = old_main
+    seen, uniq, remap = [], [], {}
+    for idx, it in enumerate(issues):  # เรื่องเดียวกันแต่คนละความรู้สึก -> เก็บข้อแรก
+        key = it.split("|")[0].strip()
+        if key in seen:
+            remap[idx] = seen.index(key)
+            continue
+        remap[idx] = len(uniq)
+        seen.append(key)
+        uniq.append(it)
+    main = remap.get(main, 0) if 0 <= main < len(issues) else (len(uniq) - 1 if uniq and not old else min(old_main, max(len(uniq) - 1, 0)))
+    while len(uniq) > ISSUES_MAX:  # เกิน -> ตัดเรื่องเก่าที่สุดที่ไม่ใช่เรื่องหลัก
+        drop = next(i for i in range(len(uniq)) if i != main)
+        uniq.pop(drop)
+        if drop < main:
+            main -= 1
+    return dict(got, issues=uniq, main=main if uniq else 0)
 
 
 def recall(history: list[dict]) -> tuple[list[str], int] | None:
@@ -164,7 +339,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48"):
+    if mode in ("v47", "v48", "v49"):
         return prov != "none"
     return prov == "ollama"
 
@@ -221,8 +396,9 @@ def build_prompt(history: list[dict], draft: dict, refs: list[dict], known: tupl
     hints = []
     if known and known[0]:
         hints.append(f"ประเด็นที่เข้าใจไว้แล้ว (เรื่องหลักคือข้อ {known[1]}): " + " ; ".join(f"[{i}] {t}" for i, t in enumerate(known[0]))
-                     + " -> ถ้าข้อความล่าสุดไม่ได้เพิ่มเรื่องใหม่หรือแก้ความเข้าใจ ให้ issues เป็น [] (ระบบจำไว้แล้ว)"
-                     " ถ้ามีเรื่องใหม่หรือต้องแก้ ให้เขียน issues ใหม่ทั้งรายการ")
+                     + f" -> new ใส่เฉพาะเรื่องที่ข้อความล่าสุดเพิ่งเล่า (ข้อใหม่ข้อแรกคือเลข {len(known[0])}) ไม่มีให้ [] / แก้ความเข้าใจใช้ fix")
+    else:
+        hints.append("ยังไม่มีประเด็นที่เข้าใจไว้ -> new = ทุกเรื่องที่ผู้ใช้เล่าในบทสนทนา แยกข้อละเหตุการณ์")
     if wants_advice(last, draft):
         hints.append("ข้อความล่าสุดเป็นการขอวิธีหรือขอคำแนะนำ (want = advice)")
     said_q = [p for m in history[-6:] if m["sender"] == "ai" for p in [m["content"]] if "?" in p or "ไหม" in p or "ยังไง" in p]
@@ -411,23 +587,23 @@ def validate(out, history: list[dict], draft: dict) -> tuple[dict | None, str]:
     last = user_msgs[-1] if user_msgs else ""
     if ADVICE_RE.search(last) and not any(ADVICE_GIVEN_RE.search(p) and len(p) >= 40 for p in parts):
         return None, "ผู้ใช้ขอวิธี แต่คำตอบไม่มีวิธีที่ทำได้จริง (บอกให้ชัดว่าลองทำอะไร)"
-    issues =out.get("issues") if isinstance(out.get("issues"), list) else []
-    issues = [ISSUE_NUM_RE.sub("", FOREIGN_RE.sub("", " ".join(str(i).split())))[:120] for i in issues if str(i).strip()]
-    seen, uniq = set(), []
-    for it in issues:  # เรื่องเดียวกันแต่คนละความรู้สึก -> เก็บข้อแรก
-        key = it.split("|")[0].strip()
-        if key not in seen:
-            seen.add(key)
-            uniq.append(it)
-    issues = uniq[:4]
+    full = "issues" in out and "new" not in out  # รูปแบบเก่า (v48): ส่งรายการทั้งหมด
+    issues = _clean_issues(out.get("issues") if full else out.get("new"))
+    fixes = []
+    for f in out.get("fix") if isinstance(out.get("fix"), list) else []:
+        if isinstance(f, dict) and str(f.get("to") or "").strip():
+            try:
+                fixes.append((int(f.get("i")), _clean_issues([f["to"]])[0]))
+            except (TypeError, ValueError, IndexError):
+                pass
     try:
         main = int(out.get("main") or 0)
     except (TypeError, ValueError):
         main = 0
-    main = main if 0 <= main < max(len(issues), 1) else 0
     want = out.get("want") if out.get("want") in ALLOWED_WANTS else None
     topic = out.get("topic") if out.get("topic") in KNOWLEDGE else None
-    return {"parts": parts, "issues": issues, "main": main, "want": want, "topic": topic, "dropped": dropped}, ""
+    return {"parts": parts, "issues": issues, "fixes": fixes, "full": full, "main": main, "want": want, "topic": topic,
+            "dropped": dropped}, ""
 
 
 def salvage(raw: str) -> dict | None:
@@ -436,9 +612,10 @@ def salvage(raw: str) -> dict | None:
         return None
     strings = r'"((?:[^"\\]|\\.)*)"'
     out: dict = {}
-    m = re.search(r'"issues"\s*:\s*\[(.*?)(\]|$)', raw, re.S)
-    if m:
-        out["issues"] = [json.loads(f'"{s}"') for s in re.findall(strings, m.group(1))]
+    for key in ("new", "issues"):
+        m = re.search(rf'"{key}"\s*:\s*\[(.*?)(\]|$)', raw, re.S)
+        if m:
+            out[key] = [json.loads(f'"{s}"') for s in re.findall(strings, m.group(1))]
     for key in ("want", "topic"):
         k = re.search(rf'"{key}"\s*:\s*"([a-z_]+)"', raw)
         if k:
@@ -545,6 +722,13 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             remember(history, known[0], known[1])  # ไม่ลืมเรื่องที่เข้าใจไว้แล้วเพราะรอบนี้ใช้คำตอบสำรอง
         print(f"v48 ไม่ผ่าน ({why}) ใช้ร่างของระบบกฎ")
         return {**result, "route": "fallback", "fallback_reason": why, "llm_ms": ms, "conf_reason": "v47"}
+    got = ground_new(got, history, known)
+    got = cover_check(last, got, known)
+    if needs_split(last, got):
+        t1 = time.perf_counter()
+        got = add_split(got, known, split_events(prov, last))
+        meta["split_ms"] = round((time.perf_counter() - t1) * 1000)
+        ms = round((time.perf_counter() - t0) * 1000, 1)
     got = merge_known(got, known)
     parts = keep_safety(got["parts"], draft)
     remember(history, got["issues"], got["main"])
@@ -557,4 +741,5 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "intent": {"advice": "advice", "correct": "correction"}.get(got["want"], meta.get("intent")),
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
-            "issues_from_memory": bool(known), "model_name": f"v48-understand+{prov}", "model_version": model}
+            "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
+            "model_name": f"v49-issues+{prov}", "model_version": model}
