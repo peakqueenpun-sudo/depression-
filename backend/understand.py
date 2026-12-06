@@ -182,6 +182,15 @@ IDENTITY_Q_RE = re.compile(r"(?<!อยาก)(?<!ให้)(?<!จะ)(?<!ไ�
 DIAGNOSE_RE = re.compile(r"(ช่วย|ขอ|อยากให้|ลอง)\s?(นาย|คุณ|ใจดี)?\s?(วินิจฉัย|ประเมิน|เช็ก|เช็ค|ดู)(ให้|หน่อย|ที)?.{0,20}(ซึมเศร้า|ไบโพลาร์|แพนิ|โรค)|"
                          r"(เป็น|มีอาการ|ป่วยเป็น)\s?(โรค)?(ซึมเศร้า|ไบโพลาร์|แพนิค|แพนิก|โรคจิต|สมาธิสั้น|วิตกกังวล|ocd|adhd|โรคทางจิต)\s?(ใช่)?"
                          r"(หรือ(เปล่า|ป่าว|ไม่)|ไหม|มั้ย|รึ(เปล่า|ป่าว)?|ป่ะ|ปะ|ป่าว|หรอ|เหรอ)|เป็นโรคอะไร", re.I)
+OFFTOPIC_RE = re.compile(r"แนะนำ\s?(ร้าน|ที่เที่ยว|ที่กิน|ของกิน|อาหาร|หนัง|ซีรีส์|ซีรี่ส์|การ์ตูน|เกม|มือถือ|โทรศัพท์|คอม|โน้ตบุ๊ก|เสื้อ|รองเท้า|สกินแคร์|ครีม|โรงแรม)|"
+                         r"ช่วย\s?(ทำ|แก้|เฉลย|คิด)\s?(การบ้าน|โจทย์|รายงาน|เลข)|(ทำ|แก้|เฉลย)(การบ้าน|โจทย์|รายงาน)(ให้|หน่อย)|"
+                         r"เขียน(โค้ด|โปรแกรม|เรียงความ|รายงาน)(ให้|หน่อย)|\b[a-z]\s?(เท่ากับ|=)?\s?เท่า(ไหร่|ไร)|\d\s?[+\-*/×÷]\s?\d+\s?=", re.I)
+# มีเรื่องความรู้สึก/ปัญหาปน ("ทำการบ้านไม่ทัน เครียด" "แนะนำเพลงฟังตอนเศร้า") -> คุยตามปกติ
+FEEL_HINT_RE = re.compile(r"เครียด|เศร้า|เหงา|กังวล|กลัว|ท้อ|เหนื่อย|ไม่ไหว|นอนไม่หลับ|ร้องไห้|เสียใจ|ผ่อนคลาย|ไม่ทัน|โดน|ทะเลาะ|"
+                          r"ไม่มีเพื่อน|ด่า|ดุ|กดดัน|อยากตาย|ทำร้าย|หนักใจ|ไม่สบายใจ|ไม่มีความสุข")
+OFFTOPIC_PARTS = ["เรื่องนี้ผมคงช่วยได้ไม่ดีครับ ผมเป็นแชทบอทที่ตั้งใจรับฟังเรื่องในใจ ถ้าตอบไปอาจไม่ตรงกับความจริงครับ",
+                  "ช่วงนี้มีเรื่องไหนที่ทำให้เหนื่อยหรือหนักใจอยู่ไหมครับ เล่าให้ผมฟังได้เสมอนะครับ"]
+OFFTOPIC_AGAIN = "เรื่องแบบนี้ผมคงช่วยได้ไม่ดีครับ แต่ถ้ามีเรื่องในใจที่อยากเล่าเมื่อไหร่ ผมอยู่ตรงนี้นะครับ"
 DIAGNOSE_PARTS = ["ผมบอกไม่ได้ครับว่าคุณเป็นโรคหรือเปล่า เพราะผมเป็น AI ไม่ใช่หมอ คนที่ประเมินได้จริงคือจิตแพทย์หรือนักจิตวิทยาครับ",
                   "ถ้าอยากคุยกับผู้เชี่ยวชาญ โทรสายด่วนสุขภาพจิต 1323 ได้ฟรีตลอด 24 ชั่วโมงครับ",
                   "ช่วงนี้มีอะไรที่ทำให้คุณสงสัยแบบนี้ครับ เล่าให้ผมฟังได้นะครับ"]
@@ -465,7 +474,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55"):
         return prov != "none"
     return prov == "ollama"
 
@@ -848,7 +857,15 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(DIAGNOSE_PARTS), "reply_parts": list(DIAGNOSE_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
-                "topic": draft.get("topic"), "model_name": f"v54-issues+{prov}", "model_version": "diagnose-rule"}
+                "topic": draft.get("topic"), "model_name": f"v55-issues+{prov}", "model_version": "diagnose-rule"}
+    if OFFTOPIC_RE.search(last) and not FEEL_HINT_RE.search(last):  # v55 ขอเรื่องนอกหน้าที่ -> ไม่ให้ LLM แต่งร้าน/คำตอบการบ้าน
+        parts = list(OFFTOPIC_PARTS) if OFFTOPIC_PARTS[0] not in said_ai else [OFFTOPIC_AGAIN]
+        if known:
+            remember(history, known[0], known[1])
+        return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand",
+                "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
+                "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "off_topic",
+                "topic": draft.get("topic"), "model_name": f"v55-issues+{prov}", "model_version": "offtopic-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -856,7 +873,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v54-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v55-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -937,4 +954,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v54-issues+{prov}", "model_version": model}
+            "model_name": f"v55-issues+{prov}", "model_version": model}
