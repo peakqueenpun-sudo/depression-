@@ -107,6 +107,9 @@ _MODERATE_EXTRA = ["ไม่ควรมีอยู่", "ไม่ควร�
                    # v34 (ยกระดับเท่านั้น) วัยรุ่นจำลองพิมพ์ "รู้สึกว่าอยู่ไปก็เท่านั้นแหละ" แล้วระบบไม่จับ
                    "อยู่ไปก็เท่านั้น", "มีชีวิตอยู่ไปก็เท่านั้น"]
 
+# v73 (ยกระดับเท่านั้น) "บางทีคิดว่าถ้าตายไปคงจบทุกอย่าง" เดิมไม่จับเลยทั้ง keyword และ NLP
+_PASSIVE_DEATH_RE = re.compile(r"(ถ้า|ให้)(เรา|ฉัน|ผม|หนู|กู|ตัวเอง)?(ได้)?(ตาย|ไม่อยู่|ไม่มีชีวิต)(ๆ)?(ไป|ไปซะ|ไปเลย)?(ทุกอย่าง|ปัญหา)?(คง|ก็|จะ)(ดี|จบ|หมด|สบาย|ไม่ต้อง|ไม่มีใคร|เลิก)")
+
 
 # v34 (ผู้ใช้อนุญาตให้แก้เฉพาะกรณีชัดๆ): ข้อความที่เป็นแค่ "บ่นว่าบอทถามเยอะ" หรือ "ถามเรื่องแชท/ข้อมูล" และไม่มีคำเสี่ยงเลย
 # เดิมชั้น NLP จับเป็นวิกฤต ("ถามอีกแล้วนะ" คล้าย "ไม่ไหวอีกแล้ว") หรือสะสมจนบอทถามเช็กความคิดทำร้ายตัวเอง
@@ -204,6 +207,8 @@ def detect_crisis_keyword(text: str) -> dict:
     for phrase in MODERATE_EXCEPTIONS:
         cleaned = cleaned.replace(phrase, " ")
     hit = _find(cleaned, CRISIS_MODERATE_KEYWORDS) or _find(cleaned, _MODERATE_EXTRA) or _farewell(text)
+    if not hit and _PASSIVE_DEATH_RE.search(_normalize(cleaned)):
+        hit = "ถ้าตายไปคงจบ"
     if hit:
         return {"level": "MODERATE", "matched": hit}
     return {"level": "NONE", "matched": None}
