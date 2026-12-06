@@ -19,6 +19,8 @@
 import hashlib
 import json
 import os
+import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -29,7 +31,14 @@ USER_COLS = ("user_id", "display_name", "email", "password_hash", "birth_date", 
              "research_consent", "age_band", "guardian_ack", "must_change_password", "recovery_hash")
 NEW_COLS = ("recovery_hash",)  # v64 คอลัมน์ที่ตาราง Supabase รุ่น v63 ยังไม่มี
 PAGE = 1000
-_state = {"status": "not-started", "users": 0, "old_cols": False}
+_state = {"status": "not-started", "users": 0, "old_cols": False, "detail": "", "last_try": 0.0}
+RETRY_SECONDS = 60  # v65 ตารางยังไม่พร้อม -> ลองใหม่เองทุก 1 นาที (ไม่ต้องกด Restart ใน Render)
+
+
+def _detail(err: "StoreError") -> str:
+    """แค่รหัส HTTP + รหัส error ของ Supabase (ไม่มีข้อมูลผู้ใช้) ไว้แสดงใน /api/health"""
+    m = re.search(r'"code"\s*:\s*"([^"]+)"', err.message or "")
+    return f"{err.status} {m.group(1)}" if m else str(err.status)
 
 
 def _cols() -> tuple:
@@ -65,9 +74,10 @@ def mode() -> str:
     if not configured():
         return "local"
     if _state["status"] == "ok" and _state["old_cols"]:
-        return "supabase-old-tables (รัน supabase_accounts.sql อีกครั้ง)"
-    return {"ok": "supabase", "no-tables": "supabase-no-tables (รัน supabase_accounts.sql)",
+        return "supabase-old-tables (รัน supabase_accounts.sql อีกครั้ง)" + (f" [{_state['detail']}]" if _state["detail"] else "")
+    base = {"ok": "supabase", "no-tables": "supabase-no-tables (รัน supabase_accounts.sql)",
             "error": "supabase-error"}.get(_state["status"], "supabase-starting")
+    return base + (f" [{_state['detail']}]" if _state["status"] in ("no-tables", "error") and _state["detail"] else "")
 
 
 def token_hash(token: str) -> str:
@@ -177,14 +187,17 @@ def restore(conn) -> dict:
     except StoreError as err:
         missing = err.status == 404 or "42P01" in err.message or "PGRST205" in err.message
         _state["status"] = "no-tables" if missing else "error"
+        _state["detail"] = _detail(err)
         print("⚠️ ดึงบัญชีจาก Supabase ไม่ได้: " + ("ยังไม่ได้สร้างตาราง (รัน supabase_accounts.sql ใน Supabase -> SQL Editor)"
                                                  if missing else f"{err.status} {err.message[:120]}"))
         return {"status": _state["status"]}
     try:  # v64 ตารางรุ่น v63 ยังไม่มีคอลัมน์ recovery_hash
         _request("GET", "app_users?select=" + ",".join(NEW_COLS) + "&limit=1")
         _state["old_cols"] = False
+        _state["detail"] = ""
     except StoreError as err:
         _state["old_cols"] = True
+        _state["detail"] = _detail(err)
         print("⚠️ ตาราง app_users บน Supabase ยังเป็นรุ่นเก่า รัน supabase_accounts.sql อีกครั้ง "
               f"(ระหว่างนี้รหัสกู้คืนจะหายตอนรีสตาร์ต): {err.status} {err.message[:80]}")
     use = _cols()
@@ -218,3 +231,35 @@ def restore(conn) -> dict:
     print(f"👥 ดึงบัญชีจาก Supabase แล้ว {len(ok_users)} บัญชี, ล็อกอินค้าง {n_sess}, ลิงก์ตั้งรหัสใหม่ {n_reset}"
           + (f" (ข้าม {skipped})" if skipped else ""))
     return {"status": "ok", "users": len(ok_users), "sessions": n_sess, "resets": n_reset, "skipped": skipped}
+
+
+# ---------------------------------------------------------------------
+# v65 ลองใหม่เอง ถ้าตอนเริ่มเซิร์ฟเวอร์ตาราง Supabase ยังไม่พร้อม (เพิ่งรัน SQL ทีหลัง / สิทธิ์ยังไม่ครบ)
+# ---------------------------------------------------------------------
+def maybe_retry(conn) -> bool:
+    """เรียกจาก /api/health สมัคร และล็อกอิน ลองไม่เกินนาทีละครั้ง
+    สำเร็จแล้วส่งบัญชีที่สมัครไว้ในไฟล์ระหว่างนั้นขึ้น Supabase ด้วย คืน True ถ้าเพิ่งเชื่อมสำเร็จ"""
+    if not configured():
+        return False
+    st = _state["status"]
+    if st == "ok" and not _state["old_cols"]:
+        return False
+    now = time.time()
+    if now - _state["last_try"] < RETRY_SECONDS:
+        return False
+    _state["last_try"] = now
+    if st == "ok":  # มีตารางแล้ว แค่คอลัมน์ใหม่ยังไม่มี
+        try:
+            _request("GET", "app_users?select=" + ",".join(NEW_COLS) + "&limit=1")
+        except StoreError as err:
+            _state["detail"] = _detail(err)
+            return False
+        _state["old_cols"], _state["detail"] = False, ""
+    else:
+        restore(conn)
+        if _state["status"] != "ok":
+            return False
+    ids = [r[0] for r in conn.execute("SELECT user_id FROM users WHERE deleted_at IS NULL AND is_anonymous = 0").fetchall()]
+    sent = sum(try_(push_user, conn, uid) for uid in ids)
+    print(f"✅ เชื่อมที่เก็บบัญชีบน Supabase ได้แล้ว ส่งบัญชีในไฟล์ขึ้นไป {sent}/{len(ids)} บัญชี")
+    return True

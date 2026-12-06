@@ -82,6 +82,7 @@ def _age_band(conn, user_id):
 # =====================================================================
 
 def h_health(conn, user_id, params, body):
+    account_store.maybe_retry(conn)  # v65
     return {"ok": True, "ai_mode": ai_mode(), "chatbot_build": CHATBOT_BUILD, "hotline": "1323", "research_log": research_log.mode(),
             "reset_email": password_reset.email_enabled(), "accounts": account_store.mode()}
 
@@ -101,6 +102,7 @@ def h_register(conn, user_id, params, body):
     if not consent:
         raise ApiError(400, "กรุณายินยอมให้เก็บและใช้ข้อมูลก่อนสมัครสมาชิก")
 
+    account_store.maybe_retry(conn)  # v65 ดึงบัญชีจาก Supabase ก่อนเช็คอีเมลซ้ำ
     if conn.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
         raise ApiError(409, "อีเมลนี้ถูกใช้สมัครแล้ว")
 
@@ -155,6 +157,7 @@ def h_login(conn, user_id, params, body):
     if not email or not password:
         raise ApiError(400, "กรุณากรอกอีเมลและรหัสผ่าน")
 
+    account_store.maybe_retry(conn)  # v65
     user = row(conn.execute(
         "SELECT user_id, display_name, email, password_hash, is_anonymous, must_change_password, recovery_hash FROM users WHERE email = ? AND deleted_at IS NULL",
         (email,),
