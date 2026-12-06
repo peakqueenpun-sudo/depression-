@@ -26,7 +26,7 @@ from .dialogues import answered_yes_to_check
 from . import research_log
 from . import reminders
 from . import admin
-from . import account_store, password_reset
+from . import account_store, data_store, password_reset
 from .db import get_conn
 from .scoring import SEVERITY_LABEL_TH, score_assessment
 from .security import REMEMBER_DAYS, SHORT_DAYS, create_session, get_user_id_from_token, hash_password, now_iso, verify_password
@@ -83,8 +83,10 @@ def _age_band(conn, user_id):
 
 def h_health(conn, user_id, params, body):
     account_store.maybe_retry(conn)  # v65
+    data_store.maybe_retry(conn)  # v66
     return {"ok": True, "ai_mode": ai_mode(), "chatbot_build": CHATBOT_BUILD, "hotline": "1323", "research_log": research_log.mode(),
-            "reset_email": password_reset.email_enabled(), "accounts": account_store.mode()}
+            "reset_email": password_reset.email_enabled(), "accounts": account_store.mode(),
+            "data": data_store.mode()}
 
 
 def h_register(conn, user_id, params, body):
@@ -961,6 +963,7 @@ class Handler(BaseHTTPRequestHandler):
                 continue
 
             conn = get_conn()
+            changed = False
             try:
                 user_id = None
                 if needs_auth == "admin":
@@ -985,7 +988,10 @@ class Handler(BaseHTTPRequestHandler):
                     print(f"เกิดข้อผิดพลาดที่ไม่คาดคิด: {err}")
                     self._send_json(500, {"error": "เกิดข้อผิดพลาดบางอย่างในระบบ กรุณาลองใหม่"})
             finally:
+                changed = conn.total_changes > 0
                 conn.close()
+                if changed:  # v66 ส่งข้อมูลที่เพิ่งเปลี่ยนขึ้น Supabase เบื้องหลัง (ไม่ทำให้ตอบช้า)
+                    data_store.notify()
             return
 
         # ไม่มี route ไหนตรงเลย

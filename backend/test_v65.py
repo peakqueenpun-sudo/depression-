@@ -8,6 +8,7 @@ os.environ["LLM_PROVIDER"] = "none"
 os.environ["EMBED_PROVIDER"] = "none"
 os.environ["SUPABASE_URL"] = "https://fake.supabase.test"
 os.environ["SUPABASE_SERVICE_KEY"] = "fake-key-for-tests"
+os.environ["DATA_STORE"] = "off"  # v66 ทดสอบเฉพาะบัญชี (ข้อมูลอื่นทดสอบใน test_v66)
 for k in ("BREVO_API_KEY", "MAIL_FROM", "APP_BASE_URL", "RENDER_EXTERNAL_URL", "ACCOUNT_STORE"):
     os.environ.pop(k, None)
 

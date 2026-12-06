@@ -284,8 +284,11 @@ def init_db() -> None:
                 "INSERT INTO phq9_options (option_value, option_text_th) VALUES (?, ?)",
                 OPTIONS_SEED,
             )
+        from . import data_store  # v66 trigger จดการเปลี่ยนแปลงข้อมูลผู้ใช้ ไว้ส่งขึ้น Supabase
+        data_store.install(conn)
         conn.commit()
         from . import account_store  # v63 ดึงบัญชีที่เก็บถาวรบน Supabase กลับมา (ไฟล์ .db ถูกล้างตอน deploy/รีสตาร์ต)
         account_store.restore(conn)
+        data_store.restore(conn)  # v66 ดึงประวัติแชต ผลประเมิน บันทึก ฯลฯ กลับมา (หลังบัญชี)
     finally:
         conn.close()

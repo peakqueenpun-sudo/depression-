@@ -1,4 +1,4 @@
--- ใจดี v63-v65: เก็บบัญชีผู้ใช้ถาวรบน Supabase (บัญชีไม่หายตอน Render deploy / หลับแล้วตื่น)
+-- ใจดี v63-v66: เก็บบัญชีและข้อมูลผู้ใช้ถาวรบน Supabase (บัญชีไม่หายตอน Render deploy / หลับแล้วตื่น)
 -- วิธีใช้: Supabase -> SQL Editor -> New query -> วางทั้งไฟล์นี้ -> Run (ทำครั้งเดียว รันซ้ำได้ไม่พัง)
 -- ชื่อคอลัมน์ต้องตรงกับ backend/account_store.py (USER_COLS) ถ้าแก้ฝั่งใดฝั่งหนึ่ง ต้องแก้อีกฝั่งด้วย
 -- เวลาเก็บเป็นข้อความรูปแบบ ISO เหมือนในไฟล์ .db ของแอป
@@ -55,10 +55,23 @@ alter table app_users enable row level security;
 alter table app_sessions enable row level security;
 alter table app_password_resets enable row level security;
 
+-- v66 ข้อมูลผู้ใช้อื่นๆ (ประวัติแชต ผลแบบประเมิน บันทึกความรู้สึก ปฏิทิน ฯลฯ) 1 แถวในแอป = 1 แถวที่นี่ เก็บเป็น JSON
+-- ดู backend/data_store.py
+create table if not exists app_rows (
+  table_name text not null,
+  row_key text not null,                -- ค่า primary key ของแถวในแอป เช่น ["abc123"]
+  user_id text,                         -- เจ้าของข้อมูล (ไว้ค้น/ลบตามผู้ใช้)
+  data jsonb not null,
+  updated_at text not null,
+  primary key (table_name, row_key)
+);
+create index if not exists app_rows_user on app_rows (user_id);
+alter table app_rows enable row level security;
+
 -- v65 ให้สิทธิ์เฉพาะเซิร์ฟเวอร์ (service_role) ใช้ตารางผ่าน API
 -- (Supabase รุ่นใหม่ไม่เปิดตารางที่สร้างใหม่ให้ API อัตโนมัติ ไม่มีบรรทัดนี้ /api/health จะขึ้น supabase-no-tables)
 -- ไม่ให้สิทธิ์ anon/authenticated = คนทั่วไปยังเข้าไม่ได้
-grant select, insert, update, delete on app_users, app_sessions, app_password_resets to service_role;
+grant select, insert, update, delete on app_users, app_sessions, app_password_resets, app_rows to service_role;
 
 -- ให้ API โหลดรายชื่อตารางใหม่ทันที
 notify pgrst, 'reload schema';
