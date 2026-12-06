@@ -283,6 +283,11 @@ def build_prompt(history: list[dict], cands: list[dict], intent: str | None) -> 
 CALL_LOG: list = []  # สถิติการเรียก Ollama (ใช้วัดความเร็ว)
 
 
+def ollama_base() -> str:
+    """v52: "localhost" บน Windows ลอง IPv6 (::1) ก่อน ถ้า Ollama ฟังแค่ 127.0.0.1 จะช้าเพิ่ม ~2 วิทุกครั้งที่เปิดการเชื่อมต่อใหม่"""
+    return os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/").replace("://localhost:", "://127.0.0.1:")
+
+
 def ollama_headers() -> dict:
     """header ของทุกคำขอไป Ollama: ถ้าตั้ง OLLAMA_KEY (ใช้ตอน Render เรียก Ollama บนคอมผ่าน ollama_gate.py) จะแนบรหัสลับไปด้วย"""
     h = {"content-type": "application/json", "user-agent": "jaidee-server"}
@@ -338,7 +343,7 @@ def _post_json(url: str, payload: dict, timeout: float) -> dict:
 
 def call_ollama_json(system: str, prompt: str, temperature: float = TEMPERATURE, timeout: float | None = None,
                      num_predict: int | None = None) -> dict:
-    base = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
+    base = ollama_base()
     model = os.environ.get("OLLAMA_MODEL", "gemma2:latest")
     # v47 num_ctx 2048: gemma2 ลงการ์ดจอ 8 GB ได้ทั้งตัว (4096 ล้นไปใช้ CPU บางส่วน ช้าลง ~30-50%)
     opts = {"temperature": temperature, "num_ctx": int(os.environ.get("OLLAMA_NUM_CTX", "2048"))}
@@ -368,7 +373,7 @@ def call_ollama_json(system: str, prompt: str, temperature: float = TEMPERATURE,
 def ollama_startup_check() -> None:
     """ตอนเปิดเซิร์ฟเวอร์ (LLM_PROVIDER=ollama): เช็กว่า Ollama เปิดอยู่และมีโมเดลไหม แล้วโหลดโมเดลเข้าการ์ดจอไว้ก่อน
     ผู้ใช้คนแรกจะได้ไม่ต้องรอโหลดโมเดล ทำในเธรดแยก ไม่ทำให้เซิร์ฟเวอร์เปิดช้า"""
-    base = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
+    base = ollama_base()
     model = os.environ.get("OLLAMA_MODEL", "gemma2:latest")
     try:
         with urllib.request.urlopen(urllib.request.Request(f"{base}/api/tags", headers=ollama_headers()), timeout=10) as r:

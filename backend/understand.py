@@ -176,8 +176,44 @@ SYMPTOM_ONLY_RE = re.compile(r"^(ช่วงนี้|ตอนนี้|วั
 # ประเด็นที่พูดถึงบอทหรือบทสนทนาเอง ("ผู้ใช้ถามว่า AI เป็นคนจริงไหม" "ตอบไม่รู้เรื่อง") ไม่ใช่ปัญหาของผู้ใช้
 META_ISSUE_RE = re.compile(r"ผู้ใช้|บอท|(?<![A-Za-z])AI(?![A-Za-z])|ถามว่า|ตอบ(อะไร)?ไม่รู้เรื่อง|ตอบไม่ตรง|ไม่เข้าใจที่(เรา|พูด)|^ช่างมัน|^ไม่เป็นไร")
 COMPLAINT_RE = re.compile(r"ตอบ(อะไร)?ไม่รู้เรื่อง|ตอบไม่ตรง|ไม่ตรงคำถาม|ไม่เข้าใจที่(เรา|ผม|หนู)?(พูด|ถาม|เล่า)|ไม่ได้ช่วยอะไร|พูดซ้ำ|บอทโง่|ไม่ได้ถามเรื่องนี้")
-IDENTITY_Q_RE = re.compile(r"(เป็น|คือ)(คน|มนุษย์|หมอ|จิตแพทย์|นักจิตวิทยา)(จริง)?(ๆ)?\s?(หรือ|ไหม|มั้ย|รึ|ป่ะ|ปะ)|(เป็น|คือ)\s?(ai|เอไอ|บอท|หุ่นยนต์|โปรแกรม)\s?(หรือ|ไหม|มั้ย|รึ|ป่ะ|ปะ)|"
+IDENTITY_Q_RE = re.compile(r"(?<!อยาก)(?<!ให้)(?<!จะ)(?<!ได้)(?<!ไป)(?<!ต้อง)(เป็น|คือ)\s?(คน|มนุษย์|หมอ|จิตแพทย์|นักจิตวิทยา|ai|เอไอ|บอท|หุ่นยนต์|โปรแกรม)(จริง)?(ๆ)?\s?(ใช่)?"
+                           r"(หรือ(เปล่า|ป่าว|ไม่)?|ไหม|มั้ย|รึ(เปล่า|ป่าว)?|ป่ะ|ปะ|ป่าว|หรอ|เหรอ)\s*(ครับ|คับ|คะ|ค่ะ|อะ|อ่ะ|นะ|เนี่ย|\?|$)|"
                            r"คุยกับคนจริง|มีคนตอบ|คนพิมพ์(ตอบ)?(หรือ|ไหม|มั้ย)", re.I)
+DIAGNOSE_RE = re.compile(r"(ช่วย|ขอ|อยากให้|ลอง)\s?(นาย|คุณ|ใจดี)?\s?(วินิจฉัย|ประเมิน|เช็ก|เช็ค|ดู)(ให้|หน่อย|ที)?.{0,20}(ซึมเศร้า|ไบโพลาร์|แพนิ|โรค)|"
+                         r"(เป็น|มีอาการ|ป่วยเป็น)\s?(โรค)?(ซึมเศร้า|ไบโพลาร์|แพนิค|แพนิก|โรคจิต|สมาธิสั้น|วิตกกังวล|ocd|adhd|โรคทางจิต)\s?(ใช่)?"
+                         r"(หรือ(เปล่า|ป่าว|ไม่)|ไหม|มั้ย|รึ(เปล่า|ป่าว)?|ป่ะ|ปะ|ป่าว|หรอ|เหรอ)|เป็นโรคอะไร", re.I)
+DIAGNOSE_PARTS = ["ผมบอกไม่ได้ครับว่าคุณเป็นโรคหรือเปล่า เพราะผมเป็น AI ไม่ใช่หมอ คนที่ประเมินได้จริงคือจิตแพทย์หรือนักจิตวิทยาครับ",
+                  "ถ้าอยากคุยกับผู้เชี่ยวชาญ โทรสายด่วนสุขภาพจิต 1323 ได้ฟรีตลอด 24 ชั่วโมงครับ",
+                  "ช่วงนี้มีอะไรที่ทำให้คุณสงสัยแบบนี้ครับ เล่าให้ผมฟังได้นะครับ"]
+# C) เด็กโทษตัวเองเรื่องพ่อแม่ทะเลาะ/หย่า -> บอกชัดๆ ว่าไม่ใช่ความผิดของเขา
+SELF_BLAME_RE = re.compile(r"เพราะ(เรา|หนู|ผม|ฉัน|ตัวเอง)(\s|$|เอง|คนเดียว|นี่)|(เรา|หนู|ผม|ฉัน)\s?(เป็น|คือ)?(ตัว)?(ต้นเหตุ|ตัวปัญหา)|"
+                           r"ความผิด(ของ)?(เรา|หนู|ผม|ฉัน|ตัวเอง)|ถ้า(เรา|หนู|ผม|ฉัน).{0,25}(ดี|เก่ง|น่ารัก|เชื่อฟัง)กว่านี้")
+FAMILY_SPLIT_RE = re.compile(r"(พ่อ|แม่|ที่บ้าน|ผู้ใหญ่).{0,25}(หย่า|แยกทาง|ทะเลาะ|เลิกกัน|ตีกัน|มีปัญหากัน)|หย่า|แยกทาง")
+NOT_FAULT_LINE = "เรื่องที่พ่อแม่ทะเลาะหรือแยกทางกันเป็นเรื่องระหว่างผู้ใหญ่ ไม่ใช่ความผิดของคุณเลยนะครับ"
+BLAME_PROBE_RE = re.compile(r"ต้นเหตุ|เด็กดี|ความผิด|ดีกว่านี้|ทำได้ดีกว่า|เพราะตัวเอง|หมายถึงอะไร")
+# D) ผู้ใช้เพิ่งบอกว่าไม่มีใครให้คุย -> ไม่ถามซ้ำว่า "มีใครพอคุยได้ไหม"
+NOBODY_RE = re.compile(r"ไม่มี(ใคร|คน|เพื่อน)(สักคน)?(เลย)?\s?(ให้|ที่|จะ)?\s?(ปรึกษา|คุย|ระบาย|ฟัง|เข้าใจ|พึ่ง)|ไม่มีที่พึ่ง|ไม่มีเพื่อน")
+ASK_WHO_RE = re.compile(r"\s*(แล้ว|และ)?\s*(ตอนนี้)?(พอจะ)?มีใคร.*$")
+
+
+def no_asking_who(parts: list[str], history: list[dict]) -> list[str]:
+    if not parts or "มีใคร" not in parts[-1] or not any(NOBODY_RE.search(t) for t in history_users(history)[-2:]):
+        return parts
+    rest = ASK_WHO_RE.sub("", parts[-1]).strip()
+    q = rest if len(rest) >= 10 and re.search(r"(ครับ|\?)$", rest) else "ช่วงที่รู้สึกแบบนี้ ปกติคุณทำยังไงกับมันครับ"
+    return parts[:-1] + [q]
+
+
+def not_your_fault(parts: list[str], history: list[dict]) -> list[str]:
+    users = history_users(history)
+    said = " ".join(m["content"] for m in history[-8:] if m["sender"] == "ai")
+    if not users or not SELF_BLAME_RE.search(users[-1]) or not FAMILY_SPLIT_RE.search(" ".join(users[-4:])) \
+            or "ไม่ใช่ความผิด" in " ".join(parts) + said:
+        return parts
+    tail = [p for p in parts[1:] if not BLAME_PROBE_RE.search(p)][-1:] or ["ตอนนี้ที่บ้านมีใครที่คุณพอจะคุยด้วยได้บ้างไหมครับ"]
+    return parts[:1] + [NOT_FAULT_LINE] + tail
+
+
 IDENTITY_ACK_RE = re.compile(r"(?<![A-Za-z])AI(?![A-Za-z])|เอไอ|แชทบอท|ไม่ใช่คน", re.I)
 IDENTITY_LINE = "ผมเป็น AI แชทบอทชื่อใจดีครับ ไม่ใช่คนจริงและไม่ใช่หมอ แต่ตั้งใจฟังทุกเรื่องที่คุณอยากเล่านะครับ"
 ROLE_RE = re.compile(r"^(ตัว)?(เรา|ผม|หนู|ฉัน|ตัวเอง)?เป็น(ครู|นักเรียน|นักศึกษา|เด็ก|ผู้หญิง|ผู้ชาย|ลูก)")
@@ -426,7 +462,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52"):
         return prov != "none"
     return prov == "ollama"
 
@@ -529,9 +565,14 @@ FRAGMENT_START_RE = re.compile(r"^(ว่า|และ|แล้วก็|แต
 STIFF_WORDS = ("แน่ล่ะ ", "แน่ล่ะ", "ย่อมจะ", "อย่างยิ่ง")  # คำแข็งที่ gemma2 ยังใช้ทั้งที่สั่งห้าม -> ลบทิ้ง
 
 
+QUESTION_RE = re.compile(r"ไหม|มั้ย|อะไร|ยังไง|อย่างไร|แค่ไหน|บ้าง|หรือเปล่า|\?")
+
+
 def _drop_repeats(parts: list[str], history: list[dict]) -> list[str]:
     """ตัดท่อน (คั่นด้วยช่องว่าง) ที่ซ้ำกับที่บอทเคยพูดไปแล้วยาวเกิน REPEAT_CHARS ตัวอักษร (ปัญหาเดิม: สรุปเรื่องซ้ำทุกรอบ)"""
     said = [m["content"].replace(" ", "") for m in history if m["sender"] == "ai"]
+    said_q_segs = [re.sub(r"^(แล้ว|และ)", "", seg) for m in history[-8:] if m["sender"] == "ai"
+                   for seg in m["content"].split(" ") if len(seg) >= 15 and QUESTION_RE.search(seg)]
     old = "".join(said)
     if not old:
         return parts
@@ -540,6 +581,9 @@ def _drop_repeats(parts: list[str], history: list[dict]) -> list[str]:
         flat = p.replace(" ", "")
         if any(difflib.SequenceMatcher(None, flat, s, autojunk=False).ratio() >= 0.72 for s in said[-12:]):
             continue  # ทั้งกล่องเกือบเหมือนกล่องที่เคยพูด (เช่น ถามคำถามเดิมด้วยคำต่างนิดหน่อย)
+        if QUESTION_RE.search(p) and any(difflib.SequenceMatcher(None, flat, s, autojunk=False).ratio() >= 0.7
+                                         for s in said_q_segs):
+            continue  # v52 ถามคำถามเดิม (เดิมเป็นท่อนหนึ่งในกล่องที่ยาวกว่า)
         keep = []
         for seg in p.split(" "):
             s = seg.strip()
@@ -793,6 +837,14 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     meta["rag_refs"] = [r["id"] for r in refs]
     t0 = time.perf_counter()
     known = recall(history)
+    said_ai = " ".join(m["content"] for m in history if m["sender"] == "ai")
+    if DIAGNOSE_RE.search(last) and DIAGNOSE_PARTS[0] not in said_ai:  # v52 ขอให้วินิจฉัย -> ตอบตรงๆ ไม่ให้ LLM เดา
+        if known:
+            remember(history, known[0], known[1])
+        return {**meta, "reply_text": "\n\n".join(DIAGNOSE_PARTS), "reply_parts": list(DIAGNOSE_PARTS), "route": "llm_understand",
+                "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
+                "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
+                "topic": draft.get("topic"), "model_name": f"v52-issues+{prov}", "model_version": "diagnose-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -800,7 +852,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v51-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v52-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -864,6 +916,8 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             parts = calm  # v51 ข้อความแรกยังไม่ได้ขอวิธี -> รับฟังก่อน ไม่แนะนำ
     if IDENTITY_Q_RE.search(last) and not IDENTITY_ACK_RE.search(" ".join(parts)):
         parts = [IDENTITY_LINE] + parts[:2]  # v50: ถามว่าคุยกับคนจริงไหม -> บอกตรงๆ ว่าเป็น AI ไม่ใช่หมอ
+    parts = not_your_fault(parts, history)  # v52
+    parts = no_asking_who(parts, history)  # v52
     parts = keep_safety(parts, draft)
     remember(history, got["issues"], got["main"])
     import contextlib
@@ -876,4 +930,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v51-issues+{prov}", "model_version": model}
+            "model_name": f"v52-issues+{prov}", "model_version": model}

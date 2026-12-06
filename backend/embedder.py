@@ -54,7 +54,8 @@ def embed(texts: list[str], p: str | None = None, timeout: float = 2.0, task: st
     p = p or provider()
     texts = [scrub(t) for t in texts]  # ตัดข้อมูลส่วนตัวก่อนส่งออกนอกโปรเซสเสมอ
     if p == "ollama":
-        base = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
+        from .select_adapt import ollama_base
+        base = ollama_base()
         body = _post(f"{base}/api/embed", {"model": os.environ.get("OLLAMA_EMBED_MODEL", "bge-m3"), "input": texts,
                                            "keep_alive": "30m"}, timeout, _ollama_headers())
         return [_unit(v) for v in body["embeddings"]]
