@@ -77,7 +77,7 @@ SYSTEM = (
     "2) reply ปกติ 2 กล่อง (advice ได้ 3) กล่องละ 1-2 ประโยคสั้น:\n"
     "- กล่องแรกพูดถึงสิ่งที่ข้อความล่าสุดเล่า ด้วยรายละเอียดของผู้ใช้ เริ่มที่เหตุการณ์ตรงๆ ห้ามขึ้นต้นด้วย 'การที่' หรือ 'การ' "
     "ดูให้ดีว่าใครทำหรือใครเจอเรื่อง (แม่ป่วย ไม่ใช่ผู้ใช้ป่วย) ห้ามลอกประโยคผู้ใช้ ห้ามสรุปซ้ำเรื่องที่บอทพูดแล้ว ห้ามเดาสิ่งที่ไม่ได้เล่า "
-    "หลายประเด็นให้เอ่ยถึงทุกเรื่องสั้นๆ\n"
+    "ข้อความล่าสุดมีหลายประเด็นให้เอ่ยถึงทุกเรื่องสั้นๆ เรื่องเก่าที่คุยกันแล้วไม่ต้องไล่ทวนทุกรอบ\n"
     "- vent: ยอมรับความรู้สึก แล้วถาม 1 ข้อที่เจาะจงและตอบง่ายเกี่ยวกับเหตุการณ์ (นานแค่ไหน เขาพูดว่าอะไร ใครรู้บ้าง ลองทำอะไรแล้ว) "
     "ห้ามถามลอยๆ ('ส่งผลกระทบมากแค่ไหน' 'อยากให้ตัวเองรู้สึกยังไง') เขาบอกความรู้สึกแล้วห้ามถามว่ารู้สึกยังไง ยังไม่แนะนำ "
     "ตอบสั้น ('ไม่รู้' 'อืม') ไม่ต้องตีความ ให้ถามง่ายลงหรือให้ตัวเลือก\n"
@@ -486,7 +486,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76", "v77"):
         return prov != "none"
     return prov == "ollama"
 
@@ -665,6 +665,9 @@ STIFF_WORDS = ("แน่ล่ะ ", "แน่ล่ะ", "ย่อมจะ"
 QUESTION_RE = re.compile(r"ไหม|มั้ย|อะไร|ยังไง|อย่างไร|แค่ไหน|บ้าง|หรือเปล่า|\?|ไหน|เท่าไหร่|ทำไม|ใช่ป่ะ")  # v71 +ไหน ("แบบไหน" ไม่นับเป็นคำถาม -> ต่อคำถามที่ 2)
 
 
+PARTICLE_ONLY_RE = re.compile(r"^(เลย|นะ|ครับ|ค่ะ|จริงๆ|มากๆ|มาก|ด้วย)+$")
+
+
 def _drop_repeats(parts: list[str], history: list[dict]) -> list[str]:
     """ตัดท่อน (คั่นด้วยช่องว่าง) ที่ซ้ำกับที่บอทเคยพูดไปแล้วยาวเกิน REPEAT_CHARS ตัวอักษร (ปัญหาเดิม: สรุปเรื่องซ้ำทุกรอบ)"""
     said = [m["content"].replace(" ", "") for m in history if m["sender"] == "ai"]
@@ -689,7 +692,11 @@ def _drop_repeats(parts: list[str], history: list[dict]) -> list[str]:
                 if m.size >= max(REPEAT_CHARS, int(len(s) * 0.7)):
                     continue
             keep.append(seg)
+        if len(keep) < len(p.split(" ")):  # v77 ตัดท่อนซ้ำแล้วเหลือ "เลยนะครับ" ลอยๆ ("...ไม่สนิท เลยนะครับ")
+            keep = [seg for seg in keep if not PARTICLE_ONLY_RE.match(seg.strip())]
         q = " ".join(keep).strip()
+        if q != p and q and not CUT_END_RE.search(q) and not QUESTION_RE.search(q):
+            q += "นะครับ"
         if q != p and FRAGMENT_START_RE.search(q):
             continue  # ตัดส่วนซ้ำแล้วเหลือครึ่งประโยค -> ทิ้งทั้งกล่อง
         if len(q.replace(" ", "")) >= 12:
@@ -1200,7 +1207,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(DIAGNOSE_PARTS), "reply_parts": list(DIAGNOSE_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
-                "topic": draft.get("topic"), "model_name": f"v76-issues+{prov}", "model_version": "diagnose-rule"}
+                "topic": draft.get("topic"), "model_name": f"v77-issues+{prov}", "model_version": "diagnose-rule"}
     if OFFTOPIC_RE.search(last) and not FEEL_HINT_RE.search(last):  # v55 ขอเรื่องนอกหน้าที่ -> ไม่ให้ LLM แต่งร้าน/คำตอบการบ้าน
         parts = list(OFFTOPIC_PARTS) if OFFTOPIC_PARTS[0] not in said_ai else [OFFTOPIC_AGAIN]
         if known:
@@ -1208,7 +1215,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "off_topic",
-                "topic": draft.get("topic"), "model_name": f"v76-issues+{prov}", "model_version": "offtopic-rule"}
+                "topic": draft.get("topic"), "model_name": f"v77-issues+{prov}", "model_version": "offtopic-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -1216,7 +1223,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v76-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v77-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -1310,4 +1317,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v76-issues+{prov}", "model_version": model}
+            "model_name": f"v77-issues+{prov}", "model_version": model}
