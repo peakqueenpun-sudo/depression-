@@ -152,7 +152,9 @@ def same_issue(a: str, b: str) -> bool:
 
 
 ISSUES_MAX = 4
-REQUEST_ISSUE_RE = re.compile(r"ขอ(คำ)?แนะนำ|ต้องการ(คำแนะนำ|วิธี)|ขอวิธี|ควรทำ|ทำ(ยังไง|ไง|อย่างไร)ดี|ถามวิธี|หาทางออก|อยากได้คำแนะนำ")
+REQUEST_ISSUE_RE = re.compile(r"ขอ(คำ)?แนะนำ|ต้องการ(คำแนะนำ|วิธี)|ขอวิธี|ควรทำ|ทำ(ยังไง|ไง|อย่างไร)ดี|ถามวิธี|หาทางออก|อยากได้(คำแนะนำ|วิธี)|"
+                              r"^อยาก(คืนดี|เริ่ม|รู้|ได้|ปรับความเข้าใจ|ขอโทษ|คุยกับ)|^ควร|(ยังไง|อย่างไร|ไง)ดี|"
+                              r"ไม่รู้จะ(ทำ|เริ่ม|พูด|แก้)|^(ถาม|ปรึกษา)ว่า")
 
 
 # v49 ด่านแยกเรื่องซ้ำ: ข้อความยาวหลายท่อนแต่ได้เรื่องใหม่น้อยกว่าจำนวนท่อน -> ถาม LLM สั้นๆ อีกครั้งเฉพาะข้อความล่าสุด
@@ -164,14 +166,34 @@ SPLIT_SYSTEM = (
     '{"events": ["แม่บ่นทุกวัน | เบื่อ", "หัวหน้าด่า | เสียใจ", "เงินเดือนไม่พอ | กังวล"]}\n'
     'ตอบ JSON เท่านั้น: {"events": ["..."]}'
 )
-SYMPTOM_ONLY_RE = re.compile(r"^(ช่วงนี้|ตอนนี้|วันนี้)?(รู้สึก)?(เสียใจ|ร้องไห้|นอนไม่หลับ|เหนื่อย|เครียด|ไม่มีความสุข|เศร้า|กังวล|ท้อ|หมดแรง|ไม่สบายใจ|แย่|ไม่ไหว|กลัว|โกรธ|เบื่อ)")
+SYMPTOM_ONLY_RE = re.compile(r"^(ช่วงนี้|ตอนนี้|วันนี้|เทอมนี้|ปีนี้|อาทิตย์นี้|เดือนนี้)?(รู้สึก)?(เหมือน)?(เสียใจ|ร้องไห้|นอนไม่หลับ|เหนื่อย|เครียด|ไม่มีความสุข|เศร้า|กังวล|ท้อ|หมดแรง|ไม่สบายใจ|แย่|ไม่ไหว|กลัว|โกรธ|เบื่อ|"
+                             r"ไม่อยาก(ไป|ทำ|ตื่น|เรียน|อยู่บ้าน|เจอ|คุย)|ทุกอย่าง|หมดไฟ|ไม่มีแรง|ปวด(หัว|ท้อง)|กินไม่ได้|กินไม่ลง|ไม่มีใครเข้าใจ|ว่างเปล่า|หมดหวัง)")
+# รายละเอียดเพิ่มของเรื่องเดิม ("งานนั้นทำมาสองเดือน") ไม่ใช่เรื่องใหม่
+# ประเด็นที่พูดถึงบอทหรือบทสนทนาเอง ("ผู้ใช้ถามว่า AI เป็นคนจริงไหม" "ตอบไม่รู้เรื่อง") ไม่ใช่ปัญหาของผู้ใช้
+META_ISSUE_RE = re.compile(r"ผู้ใช้|บอท|(?<![A-Za-z])AI(?![A-Za-z])|ถามว่า|ตอบ(อะไร)?ไม่รู้เรื่อง|ตอบไม่ตรง|ไม่เข้าใจที่(เรา|พูด)|^ช่างมัน|^ไม่เป็นไร")
+COMPLAINT_RE = re.compile(r"ตอบ(อะไร)?ไม่รู้เรื่อง|ตอบไม่ตรง|ไม่ตรงคำถาม|ไม่เข้าใจที่(เรา|ผม|หนู)?(พูด|ถาม|เล่า)|ไม่ได้ช่วยอะไร|พูดซ้ำ|บอทโง่|ไม่ได้ถามเรื่องนี้")
+IDENTITY_Q_RE = re.compile(r"(เป็น|คือ)(คน|มนุษย์|หมอ|จิตแพทย์|นักจิตวิทยา)(จริง)?(ๆ)?\s?(หรือ|ไหม|มั้ย|รึ|ป่ะ|ปะ)|(เป็น|คือ)\s?(ai|เอไอ|บอท|หุ่นยนต์|โปรแกรม)\s?(หรือ|ไหม|มั้ย|รึ|ป่ะ|ปะ)|"
+                           r"คุยกับคนจริง|มีคนตอบ|คนพิมพ์(ตอบ)?(หรือ|ไหม|มั้ย)", re.I)
+IDENTITY_ACK_RE = re.compile(r"(?<![A-Za-z])AI(?![A-Za-z])|เอไอ|แชทบอท|ไม่ใช่คน", re.I)
+IDENTITY_LINE = "ผมเป็น AI แชทบอทชื่อใจดีครับ ไม่ใช่คนจริงและไม่ใช่หมอ แต่ตั้งใจฟังทุกเรื่องที่คุณอยากเล่านะครับ"
+DETAIL_RE = re.compile(r"^(งาน|เรื่อง|คน|ของ|รูป|โพสต์|อัน|ที่)(นั้น|นั่น|นี้)")
 
 
 def _segments(text: str) -> list[str]:
-    return [x for x in re.split(r"[\s,]+", text or "") if len(x) >= 6]
+    """ท่อนที่คั่นด้วยช่องว่าง: ท่อนสั้นๆ หรือตัวเลข ('ติด 0 สองวิชา') ต่อเข้ากับท่อนก่อนหน้า"""
+    segs = []
+    for x in re.split(r"[\s,]+", text or ""):
+        if not x:
+            continue
+        if segs and (len(x) < 4 or x[0].isdigit()):
+            segs[-1] += " " + x
+        else:
+            segs.append(x)
+    return [x for x in segs if len(x) >= 6]
 
 
-LEAD_FILLER_RE = re.compile(r"^(แล้ว(ก็)?|ส่วน(เรา)?|และ|อีกเรื่อง(คือ)?|นอกจากนี้|ก็|พรุ่งนี้|เมื่อวาน|วันนี้|ตอนนี้|ช่วงนี้|เมื่อกี้|คืนนี้|ทุกวัน|ทุกคืน)+")
+LEAD_FILLER_RE = re.compile(r"^(แล้ว(ก็)?|ส่วน(เรา)?|และ|อีกเรื่อง(คือ)?|นอกจากนี้|ก็|ยัง|แถม(ยัง)?|พรุ่งนี้|เมื่อวาน|วันนี้|ตอนนี้|ช่วงนี้|เมื่อกี้|คืนนี้|ทุกวัน|ทุกคืน|เทอมนี้|ปีนี้|อาทิตย์นี้|เดือนนี้)+")
+CONTEXT_CLAUSE_RE = re.compile(r"^(ทั้งที่|ทั้งๆที่|รู้สึก|เหมือน|เพราะ|ซึ่ง|จน|ถึง)")
 TAIL_FILLER_RE = re.compile(r"(ด้วย|อีก|เลย|แล้ว|นะ|อะ|ครับ|ค่ะ)+$")
 REFER_RE = re.compile(r"^เรื่อง|^(สอน|ทำงาน|เรียน)อยู่|^(ตัว)?(เรา|ผม|หนู|ฉัน)?เป็น(ครู|นักเรียน|นักศึกษา|เด็ก|ผู้หญิง|ผู้ชาย|คน)|ที่สุด|หนักสุด|มากสุด|เหมือนกัน|เหมือนเดิม")
 
@@ -193,23 +215,51 @@ def _covered(clause: str, issues: list[str]) -> bool:
     return False
 
 
+CAUSE_RE = re.compile(r"เพราะ|เรื่อง|กับ|ที่|โดน|ถูก|จะ")
+
+
+def _symptom_only(what: str) -> bool:
+    """อาการ/ความรู้สึกล้วนๆ ('ปวดหัวบ่อย' 'ไม่อยากไปทำงานเลย') ไม่ใช่ 'กลัวพ่อจะตีอีก' 'เหนื่อยกับการดูแลแม่' (มีคนหรือสาเหตุต่อท้าย)"""
+    from .story import PEOPLE
+    w = re.sub(r"^อยาก", "", what.strip())
+    m = SYMPTOM_ONLY_RE.match(w)
+    if not m:
+        return False
+    rest = w[m.end():]
+    return not CAUSE_RE.search(rest) and not any(len(p) >= 2 and p in rest for p in PEOPLE)
+
+
 def ground_new(got: dict, history: list[dict], known: tuple | None) -> dict:
     """v49: เรื่องใหม่ที่ LLM ตอบมาต้องมาจากคำของผู้ใช้จริง (กัน LLM แต่งเรื่องตอนผู้ใช้แค่ขอวิธี)
     และถ้ามีเรื่องเดิมอยู่แล้ว อาการล้วนๆ อย่าง 'ร้องไห้ทั้งวัน' ไม่นับเป็นเรื่องใหม่"""
     if got.get("full") or not got.get("issues"):
         return got
     users = _grams(" ".join(m["content"] for m in history if m["sender"] == "user").replace("|", " "))
-    keep, gone = [], []
-    for it in got["issues"]:
-        what = it.split("|")[0]
+    has_old = bool(known and known[0])
+    later = has_old or sum(m["sender"] == "user" for m in history) > 1  # ไม่ใช่ข้อความแรกของบทสนทนา
+    base = len(known[0]) if has_old else 0
+    keep, gone, main = [], [], got.get("main", 0)
+    for idx, it in enumerate(got["issues"]):
+        what = it.split("|")[0].strip()
         g = _grams(what)
         if g and len(g & users) / len(g) < 0.4:
-            gone.append(it)  # คำส่วนใหญ่ไม่มีในข้อความผู้ใช้ = แต่งเพิ่ม
-        elif known and known[0] and SYMPTOM_ONLY_RE.search(what.strip()):
-            gone.append(it)
+            bad = True  # คำส่วนใหญ่ไม่มีในข้อความผู้ใช้ = แต่งเพิ่ม
+        elif REQUEST_ISSUE_RE.search(what) or REQUEST_ISSUE_RE.search(it.split("|", 1)[-1]) or META_ISSUE_RE.search(what):
+            bad = True  # คำขอ / พูดถึงบอท ไม่ใช่ปัญหา
+        elif later and (_symptom_only(what) or DETAIL_RE.search(what)):
+            bad = True  # อาการ/รายละเอียดของเรื่องเดิม
         else:
-            keep.append(it)
-    return dict(got, issues=keep, issues_dropped=gone) if gone else got
+            bad = False
+        if bad:
+            gone.append(it)
+            pos = base + idx
+            if main == pos:
+                main = known[1] if has_old else 0
+            elif main > pos:
+                main -= 1
+            continue
+        keep.append(it)
+    return dict(got, issues=keep, issues_dropped=gone, main=main) if gone else got
 
 
 def cover_check(last: str, got: dict, known: tuple | None) -> dict:
@@ -218,6 +268,8 @@ def cover_check(last: str, got: dict, known: tuple | None) -> dict:
     if os.environ.get("V49_COVER", "1") == "0" or got.get("full") or got.get("want") in ("correct", "chat", "ask"):
         return got
     new = list(got.get("issues") or [])
+    if len(re.findall(r"[A-Za-z]{2,}", last)) >= 2:
+        return got  # v50: ภาษาไทยปนอังกฤษ ("งาน deadline ชนกันหมด") ท่อนที่แบ่งด้วยช่องว่างไม่ใช่เหตุการณ์
     segs = _segments(last)
     if len(new) < 2 or len(segs) <= len(new):
         return got  # เฉพาะข้อความที่เล่าหลายเรื่องพร้อมกัน
@@ -225,7 +277,8 @@ def cover_check(last: str, got: dict, known: tuple | None) -> dict:
     extra = []
     for seg in segs:
         c = _clause(seg)
-        if len(c) < 6 or SYMPTOM_ONLY_RE.search(c) or REQUEST_ISSUE_RE.search(c) or REFER_RE.search(c) or ADVICE_RE.search(c):
+        if (len(c) < 6 or SYMPTOM_ONLY_RE.search(c) or REQUEST_ISSUE_RE.search(c) or REFER_RE.search(c) or ADVICE_RE.search(c)
+                or CONTEXT_CLAUSE_RE.search(c)):
             continue
         if not _covered(c, have + extra):
             extra.append(c[:60] + " | -")
@@ -260,6 +313,11 @@ def add_split(got: dict, known: tuple | None, events: list[str]) -> dict:
     if not extra:
         return got
     return dict(got, issues=list(got.get("issues") or []) + extra, split_added=extra)
+
+
+CORRECT_MSG_RE = re.compile(r"^\s*(ไม่ใช่|ไม่ได้|ผิด|เข้าใจผิด|คนละ)")
+ACK_RE = re.compile(r"ขอโทษ|เข้าใจผิด|เข้าใจแล้ว|อ๋อ|ขอบคุณที่บอก")
+HEAVIEST_RE = re.compile(r"หนัก(ใจ)?(ที่)?สุด|แย่ที่สุด|เจ็บที่สุด|ที่ทำให้.{0,10}มากที่สุด|เรื่องหลักคือ|จริงๆ\s?(แล้ว)?(เรื่อง|ที่)")
 
 
 def merge_known(got: dict, known: tuple | None) -> dict:
@@ -298,7 +356,8 @@ def merge_known(got: dict, known: tuple | None) -> dict:
         uniq.append(it)
     main = remap.get(main, 0) if 0 <= main < len(issues) else (len(uniq) - 1 if uniq and not old else min(old_main, max(len(uniq) - 1, 0)))
     while len(uniq) > ISSUES_MAX:  # เกิน -> ตัดเรื่องเก่าที่สุดที่ไม่ใช่เรื่องหลัก
-        drop = next(i for i in range(len(uniq)) if i != main)
+        drop = next((i for i in range(len(uniq)) if i != main and uniq[i].rstrip().endswith("| -")),
+                    next(i for i in range(len(uniq)) if i != main))
         uniq.pop(drop)
         if drop < main:
             main -= 1
@@ -339,7 +398,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49"):
+    if mode in ("v47", "v48", "v49", "v50"):
         return prov != "none"
     return prov == "ollama"
 
@@ -401,6 +460,8 @@ def build_prompt(history: list[dict], draft: dict, refs: list[dict], known: tupl
         hints.append("ยังไม่มีประเด็นที่เข้าใจไว้ -> new = ทุกเรื่องที่ผู้ใช้เล่าในบทสนทนา แยกข้อละเหตุการณ์")
     if wants_advice(last, draft):
         hints.append("ข้อความล่าสุดเป็นการขอวิธีหรือขอคำแนะนำ (want = advice)")
+    if COMPLAINT_RE.search(last):
+        hints.append("ผู้ใช้บอกว่าบอทตอบไม่ตรง (want = correct, new = []): ขอโทษสั้นๆ แล้วถามว่าอยากให้ช่วยแบบไหน ไม่ต้องสรุปเรื่องเดิม")
     said_q = [p for m in history[-6:] if m["sender"] == "ai" for p in [m["content"]] if "?" in p or "ไหม" in p or "ยังไง" in p]
     if said_q:
         hints.append("คำถามที่บอทเพิ่งถามไปแล้ว (ห้ามถามซ้ำ): " + " / ".join(q[-80:] for q in said_q[-2:]))
@@ -472,6 +533,7 @@ NOT_PEOPLE_RE = re.compile(r"อย่า|ครู่|แม่น|พ่อค
 # ถามความรู้สึกทั้งที่ผู้ใช้บอกไปแล้ว (เช่น เล่าว่าเสียใจ แล้วบอทถาม "รู้สึกยังไง") = ฟังดูไม่ได้ฟัง
 SENTENCE_END_RE = re.compile(r"(ครับ|นะ|เลย|จัง|จริงๆ|มาก|แล้ว|\?|ไหม|มั้ย|ด้วย)$")
 ISSUE_NUM_RE = re.compile(r"^\s*(\[\d+\]|\d+[).])\s*")  # "0) เรื่อง" / "[1] เรื่อง" ที่ LLM ลอกเลขข้อมา
+CUT_END_RE = re.compile(r"(ครับ|นะ|เลย|จัง|จริงๆ|\?|ไหม|มั้ย)$")  # ท่อนที่เหลือหลังตัดต้องจบประโยคจริง
 FEEL_Q_RE = re.compile(r"(รู้สึก|ความรู้สึก)(เป็น)?(ยังไง|อย่างไร|แบบไหน|ไง)(บ้าง)?")
 
 
@@ -479,7 +541,7 @@ def _cut_feel_question(p: str) -> str:
     """ตัดเฉพาะท่อน (คั่นด้วยช่องว่าง) ที่ถามว่ารู้สึกยังไง เก็บส่วนที่เหลือของกล่องไว้"""
     keep = [seg for seg in p.split(" ") if not FEEL_Q_RE.search(seg)]
     out = " ".join(keep).strip()
-    if out != p and not SENTENCE_END_RE.search(out):
+    if out != p and (not CUT_END_RE.search(out) or len(out.replace(" ", "")) < 20):
         return ""  # เหลือแต่ท่อนห้วนๆ เช่น "เรื่องที่ผู้หญิงคนนั้นลงสตอรี่แซะ" -> ตัดทั้งกล่อง
     return out
 
@@ -498,6 +560,20 @@ def _strip_echo(p: str, last: str) -> str:
         rest = " ".join(segs[i:]).strip()
         return "" if FRAGMENT_START_RE.search(rest) else rest
     return p
+
+
+LEAD_JOIN_RE = re.compile(r"^(แล้ว(ก็|ค่อย)|และ|หรือไม่ก็)\s*")
+LEAK_CUT_RE = re.compile(r"\s*แล้วถาม(ผู้ใช้)?\s?(1 ข้อ)?ว่า.*$")
+LEAK_RE = re.compile(r"ผู้ใช้|JSON|ร่างของระบบ|ประเด็นที่เข้าใจ|กล่อง(แรก|ที่\s?\d|\s?\d)")
+
+
+def _cut_leak(p: str) -> str:
+    """LLM ลอกคำสั่ง 'แล้วถาม 1 ข้อว่า...' มาเป็นคำพูด -> ตัดท่อนนั้น / ส่วนอื่นที่หลุดคำของระบบ -> ทิ้งทั้งกล่อง"""
+    if LEAK_CUT_RE.search(p) and "?" not in p:
+        p = LEAK_CUT_RE.sub("", p).rstrip()
+        if p and not SENTENCE_END_RE.search(p):
+            p += "ครับ"
+    return "" if LEAK_RE.search(p) else p
 
 
 def _bubble_problem(p: str, users: str, base: str, said: str) -> str:
@@ -569,6 +645,10 @@ def validate(out, history: list[dict], draft: dict) -> tuple[dict | None, str]:
         if cut != parts and len(" ".join(cut)) >= 45:  # เหลือเนื้อหาพอ -> ตัดคำถามความรู้สึกออก / ไม่พอ -> คงไว้ (เรื่องน้ำเสียง ไม่ใช่ความปลอดภัย)
             dropped.append("ถามความรู้สึกที่ผู้ใช้บอกแล้ว")
             parts = cut
+    cut = [_cut_leak(p) for p in parts]
+    if cut != parts:
+        dropped.append("หลุดคำสั่งของระบบ")
+        parts = [p for p in cut if len(p.replace(" ", "")) >= 12]
     good = []
     for p in parts:
         why = _bubble_problem(p, users, base, said)
@@ -578,6 +658,7 @@ def validate(out, history: list[dict], draft: dict) -> tuple[dict | None, str]:
             good.append(p)
     if not good:
         return None, dropped[0] if dropped else "ไม่มีกล่องที่ใช้ได้"
+    good[0] = LEAD_JOIN_RE.sub("", good[0]).strip() or good[0]
     parts = good[:3]
     text = " ".join(parts)
     if len(text) > MAX_TOTAL_CHARS:
@@ -704,7 +785,8 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
                 got, why = None, "คำตอบบางเกินไป (JSON ถูกตัด)"
         except (TimeoutError, OSError) as err:  # ล่ม/ช้า -> ไม่ลองซ้ำ
             got, why = None, f"เรียก LLM ไม่สำเร็จ: {type(err).__name__}: {err}"
-            break
+            if getattr(err, "code", None) != 500:
+                break  # v50: 500 = Ollama ตอบกลับทันที (เช่น "token repeat limit reached" โมเดลวนคำ) -> ลองใหม่ได้
         except Exception as err:  # noqa: BLE001  JSON พัง ฯลฯ -> ลองใหม่ได้
             got, why = None, f"เรียก LLM ไม่สำเร็จ: {type(err).__name__}: {err}"
         if got or time.perf_counter() - t0 > retry_under:
@@ -729,8 +811,15 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         got = add_split(got, known, split_events(prov, last))
         meta["split_ms"] = round((time.perf_counter() - t1) * 1000)
         ms = round((time.perf_counter() - t0) * 1000, 1)
+    if known and known[0] and len(got.get("issues") or []) == 1 and HEAVIEST_RE.search(last):
+        got = dict(got, main=len(known[0]))  # ข้อใหม่ข้อแรก (merge_known เลื่อนเลขให้ถ้าซ้ำ/ตัด)
     got = merge_known(got, known)
-    parts = keep_safety(got["parts"], draft)
+    parts = list(got["parts"])
+    if (got.get("fixes") or got["want"] == "correct") and CORRECT_MSG_RE.search(last) and not ACK_RE.search(" ".join(parts)):
+        parts[0] = "ขอโทษครับ ผมเข้าใจผิดไปเอง " + parts[0]  # v50: ผู้ใช้แก้ความเข้าใจ แต่คำตอบไม่รับรู้ -> ขอโทษสั้นๆ ก่อน
+    if IDENTITY_Q_RE.search(last) and not IDENTITY_ACK_RE.search(" ".join(parts)):
+        parts = [IDENTITY_LINE] + parts[:2]  # v50: ถามว่าคุยกับคนจริงไหม -> บอกตรงๆ ว่าเป็น AI ไม่ใช่หมอ
+    parts = keep_safety(parts, draft)
     remember(history, got["issues"], got["main"])
     import contextlib
     import io
@@ -742,4 +831,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v49-issues+{prov}", "model_version": model}
+            "model_name": f"v50-issues+{prov}", "model_version": model}
