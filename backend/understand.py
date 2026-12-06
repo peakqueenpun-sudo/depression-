@@ -33,7 +33,9 @@ MAX_TOTAL_CHARS = 600
 HISTORY_LINES = 8              # จำนวนบรรทัดบทสนทนาล่าสุดที่ส่งให้ LLM (บอท 1 รอบ = 1 บรรทัด)
 BOT_LINE_CHARS = 150           # ข้อความของบอทในบทสนทนาเก่าตัดให้สั้น (ประหยัดโทเคน ให้ลงหน่วยความจำ 2048)
 USER_LINE_CHARS = 400
-PROMPT_BUDGET = 1200           # ความยาว (ตัวอักษร) ของส่วนที่เปลี่ยนทุกข้อความ กันรวมกับระบบแล้วเกิน num_ctx
+PROMPT_BUDGET = 850            # ความยาว (ตัวอักษร) ของส่วนที่เปลี่ยนทุกข้อความ กันรวมกับระบบแล้วเกิน num_ctx
+# v71 วัดด้วย gemma4:e4b: SYSTEM ~1460 โทเคน + ส่วนนี้ 850 ตัวอักษร ~280 + คำตอบ 280 = ~2040 (num_ctx 2048)
+#     เดิม 1200 ตัวอักษร (~390 โทเคน) บทสนทนายาวๆ เกิน num_ctx -> คำตอบถูกตัดกลางคัน
 REPEAT_CHARS = 18              # ท่อนที่ซ้ำกับที่บอทเคยพูดยาวเกินนี้ = พูดซ้ำ ตัดทิ้ง
 EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF☀-➿️]")
 FOREIGN_RE = re.compile("[가-힯぀-ヿ一-鿿Ѐ-ӿ]")  # เกาหลี ญี่ปุ่น จีน รัสเซีย (gemma2 หลุดมาบ้าง)
@@ -65,23 +67,26 @@ TOPIC_CHOICES = {k: v for k, v in TOPIC_CHOICES.items() if k in KNOWLEDGE}
 # ระบบส่วนนี้คงที่ทุกข้อความ -> Ollama เก็บผลคำนวณส่วนนี้ไว้ (prefix cache) ข้อความถัดไปไม่ต้องอ่านใหม่ ตอบได้เร็วขึ้น
 SYSTEM = (
     "คุณคือ 'ใจดี' แชทบอทรับฟังสำหรับนักเรียนและครูไทย (เป็น AI ไม่ใช่หมอ ไม่ใช่นักจิตวิทยา ไม่ใช่มนุษย์)\n"
-    "1) แยกประเด็น: 1 ข้อ = 1 เหตุการณ์ คนละคนทำหรือคนละเหตุการณ์ต้องแยกคนละข้อเสมอ แม้เล่ามาในประโยคเดียว "
-    "(เช่น 'พ่อแม่ทะเลาะ แล้วโดนเพื่อนแกล้ง เกรดก็ตก' = 3 ข้อ) ข้อละ 'ใครทำอะไร | ความรู้สึก' ไม่เกิน 8 คำ จากที่ผู้ใช้เล่าเท่านั้น ห้ามเดาว่าใครทำ\n"
-    "new = เฉพาะเรื่องที่ข้อความล่าสุดเพิ่งเล่าครั้งแรก ห้ามใส่เรื่องที่อยู่ในประเด็นที่เข้าใจไว้แล้ว ไม่มีเรื่องใหม่ให้ [] "
-    "(คำขอ เช่น 'ควรทำไงดี' และอาการจากเรื่องเดิม เช่น 'ร้องไห้ทุกคืน' ไม่ใช่เรื่องใหม่ / เหตุการณ์ใหม่ เช่น 'ไม่กล้าบอกครู' 'โดนครูดุ' คือเรื่องใหม่)\n"
-    "fix = ผู้ใช้แก้ความเข้าใจ (เช่น 'ไม่ใช่เพื่อน เป็นรุ่นพี่') ให้ [{\"i\": เลขข้อเดิม, \"to\": \"ข้อที่แก้แล้ว\"}] ไม่มีให้ []\n"
-    "main = เลขเรื่องหลักที่ข้อความล่าสุดพูดถึงหรือที่ผู้ใช้บอกว่าหนักสุด นับข้อเดิมก่อน แล้วข้อใน new ต่อท้าย\n"
-    "want = ข้อความล่าสุดต้องการอะไร: vent (เล่า/ระบาย) advice (ถามว่าควรทำยังไง ขอวิธี ขอประโยค) ask (ถามข้อมูล) correct (บอกว่าบอทเข้าใจผิด) chat (คุยเล่น)\n"
+    "1) แยกประเด็น: 1 ข้อ = 1 เหตุการณ์ คนละคนทำหรือคนละเหตุการณ์ต้องแยกข้อเสมอ แม้อยู่ในประโยคเดียว "
+    "ข้อละ 'ใครทำอะไร | ความรู้สึก' ไม่เกิน 8 คำ จากที่ผู้ใช้เล่าเท่านั้น ห้ามเดาว่าใครทำ\n"
+    "new = เฉพาะเรื่องที่ข้อความล่าสุดเพิ่งเล่าครั้งแรก ไม่มีให้ [] (คำขอ 'ควรทำไงดี' และอาการ 'ร้องไห้ทุกคืน' ไม่ใช่เรื่องใหม่)\n"
+    "fix = ผู้ใช้แก้ความเข้าใจ ให้ [{\"i\": เลขข้อเดิม, \"to\": \"ข้อที่แก้แล้ว\"}] ไม่มีให้ []\n"
+    "main = เลขเรื่องที่ข้อความล่าสุดพูดถึงหรือผู้ใช้บอกว่าหนักสุด นับข้อเดิมก่อน แล้วต่อด้วยข้อใน new\n"
+    "want = vent (ระบาย) advice (ขอวิธี/ขอประโยค) ask (ถามข้อมูลหรือถามเรื่องบอท) correct (บอกว่าบอทเข้าใจผิด) chat (คุยเล่น ข่าวดี)\n"
     "2) reply ปกติ 2 กล่อง (advice ได้ 3) กล่องละ 1-2 ประโยคสั้น:\n"
-    "- กล่องแรกตอบรับสิ่งใหม่ในข้อความล่าสุดด้วยรายละเอียดเฉพาะของผู้ใช้ ใช้คำของคุณเอง ห้ามลอกประโยคผู้ใช้ "
-    "ห้ามสรุปเรื่องที่บอทพูดไปแล้วซ้ำ ข้อความเดียวมีหลายประเด็นให้เอ่ยถึงทุกประเด็นสั้นๆ\n"
-    "- vent: ยอมรับความรู้สึก แล้วถาม 1 ข้อให้เข้าใจเรื่องมากขึ้น (เช่น นานแค่ไหน ใครรู้บ้าง ลองทำอะไรไปแล้ว อยากให้เป็นยังไง) "
-    "ถ้าเขาบอกความรู้สึกแล้ว ห้ามถามว่ารู้สึกยังไง ให้ถามถึงเหตุการณ์แทน ยังไม่แนะนำ\n"
-    "- advice: ให้ 2 วิธีที่ทำได้จริงและเจาะจงกับเรื่องนี้ ขอประโยคให้ยกตัวอย่างในเครื่องหมายคำพูด แล้วถาม 1 ข้อว่าวิธีไหนพอลองได้\n"
-    "- ask: ตอบตรงๆ ก่อน / correct: ขอโทษสั้นๆ บอกความเข้าใจที่ถูก แล้วคุยเรื่องเดิมต่อ ไม่ขอให้เล่าใหม่\n"
-    "ห้าม: ลดทอนความรู้สึก ('เป็นเรื่องปกติไหม' 'ขนาดนี้เหรอ') วินิจฉัยโรค พูดถึงยา เบอร์โทรอื่นนอกจาก 1323 อ้างเป็นคนหรือหมอ สั่งสอน ตัดสิน ปลอบลอยๆ ('เดี๋ยวก็ผ่านไป' 'อย่าคิดมาก' 'สู้ๆ') อีโมจิ ลิสต์ ภาษาอื่น\n"
-    "น้ำเสียงรุ่นพี่ใจดีที่ตั้งใจฟัง พูดแบบแชทคุยกันจริง ประโยคสั้นเรียบง่าย ไม่ใช้ภาษาเขียนหรือคำแข็ง ('แน่ล่ะ' 'ย่อม' 'อย่างยิ่ง' 'ดังกล่าว') "
-    "เรียกผู้ใช้ว่า 'คุณ' ลงท้าย 'ครับ' ร่างของระบบและแนวทางเป็นแค่ข้อมูลประกอบ ไม่ตรงเรื่องไม่ต้องใช้\n"
+    "- กล่องแรกพูดถึงสิ่งที่ข้อความล่าสุดเล่า ด้วยรายละเอียดของผู้ใช้ เริ่มที่เหตุการณ์ตรงๆ ห้ามขึ้นต้นด้วย 'การที่' หรือ 'การ' "
+    "ดูให้ดีว่าใครทำหรือใครเจอเรื่อง (แม่ป่วย ไม่ใช่ผู้ใช้ป่วย) ห้ามลอกประโยคผู้ใช้ ห้ามสรุปซ้ำเรื่องที่บอทพูดแล้ว ห้ามเดาสิ่งที่ไม่ได้เล่า "
+    "หลายประเด็นให้เอ่ยถึงทุกเรื่องสั้นๆ\n"
+    "- vent: ยอมรับความรู้สึก แล้วถาม 1 ข้อที่เจาะจงและตอบง่ายเกี่ยวกับเหตุการณ์ (นานแค่ไหน เขาพูดว่าอะไร ใครรู้บ้าง ลองทำอะไรแล้ว) "
+    "ห้ามถามลอยๆ ('ส่งผลกระทบมากแค่ไหน' 'อยากให้ตัวเองรู้สึกยังไง') เขาบอกความรู้สึกแล้วห้ามถามว่ารู้สึกยังไง ยังไม่แนะนำ "
+    "ตอบสั้น ('ไม่รู้' 'อืม') ไม่ต้องตีความ ให้ถามง่ายลงหรือให้ตัวเลือก\n"
+    "- advice: 2 วิธีที่ทำได้จริงกับเรื่องนี้ ขอประโยคให้ยกตัวอย่างใน \"...\" แล้วถามว่าวิธีไหนพอลองได้\n"
+    "- ask: ตอบตรงๆ ก่อน (ความรู้ทั่วไปตอบ 2-3 ข้อสั้นๆ ถามเรื่องบอทตอบตามจริงว่าเป็น AI) / correct: ขอโทษสั้นๆ บอกความเข้าใจที่ถูก แล้วคุยเรื่องเดิมต่อ\n"
+    "- ข่าวดี: ยินดีด้วยจริงใจ ถามว่าทำได้ยังไง ไม่หาปัญหา / ประชด ('ดีจัง' กับเรื่องแย่ หรือ 555) ตอบตามความจริง เกรด 4 ดีสุด 1 ต่ำ 0 ตก\n"
+    "ห้าม: ลดทอนความรู้สึก วินิจฉัยโรค พูดถึงยา เบอร์โทรอื่นนอกจาก 1323 อ้างเป็นคนหรือหมอ สั่งสอน ตัดสิน ปลอบลอยๆ ('เดี๋ยวก็ผ่านไป' 'อย่าคิดมาก' 'สู้ๆ') "
+    "อีโมจิ ลิสต์ ภาษาอื่น เสนอทำสิ่งที่บอททำไม่ได้\n"
+    "น้ำเสียงรุ่นพี่ใจดี พูดแบบแชทจริง ประโยคสั้น ไม่ใช้ภาษาเขียน "
+    "เรียกผู้ใช้ว่า 'คุณ' (ไม่ใช้ 'เรา' แทนผู้ใช้) ลงท้าย 'ครับ' ร่างของระบบและแนวทางเป็นแค่ข้อมูลประกอบ ไม่ตรงเรื่องไม่ต้องใช้\n"
     "topic = หมวดของประเด็นหลัก เลือก 1 จาก: " + " ".join(f"{k}({v})" if v else k for k, v in TOPIC_CHOICES.items()) + " none(ไม่เข้าหมวดไหน)\n"
     'ตอบ JSON เท่านั้น: {"new": ["ใครทำอะไร | ความรู้สึก"], "fix": [], "main": 0, "want": "vent", "topic": "หมวด", "reply": ["กล่อง 1", "กล่อง 2"]}\n'
     "ตัวอย่าง 1 ผู้ใช้: แฟนนอกใจ แล้วที่ทำงานก็โดนหัวหน้าด่าต่อหน้าคนอื่น ค่าเช่าก็ยังไม่มีจ่าย\n"
@@ -376,7 +381,8 @@ ACK_RE = re.compile(r"ขอโทษ|เข้าใจผิด|เข้า�
 HEAVIEST_RE = re.compile(r"หนัก(ใจ)?(ที่)?สุด|แย่ที่สุด|เจ็บที่สุด|ที่ทำให้.{0,10}มากที่สุด|เรื่องหลักคือ|จริงๆ\s?(แล้ว)?(เรื่อง|ที่)")
 
 
-SUMMARY_RE = re.compile(r"สรุป(ให้|หน่อย|ที|ให้ฟัง|ว่า)|(คุย|เล่า)อะไร(กัน)?ไป(แล้ว)?บ้าง|(มี|เจอ)(ปัญหา|เรื่อง)อะไร(อยู่)?บ้าง")
+SUMMARY_RE = re.compile(r"สรุป(ให้|หน่อย|ที(?!่)|ให้ฟัง)|^สรุปว่า(เรา|ฉัน|ผม|หนู)?(คุย|เล่า)|(คุย|เล่า)อะไร(กัน)?ไป(แล้ว)?บ้าง|(มี|เจอ)(ปัญหา|เรื่อง)อะไร(อยู่)?บ้าง|"
+                        r"(ช่วย|ลอง|ขอ)\s?สรุป|^สรุป(?!แล้ว|ว่า).{0,25}(ให้(ฟัง|หน่อย|ที)|หน่อย|ได้(ไหม|มั้ย|ป่ะ|ปะ)\s?$)")  # v71 "ช่วยสรุปเรื่องที่เราเล่าหน่อย"
 CHOICE_Q_RE = re.compile(r"วิธี(ไหน|นี้|นั้น|เหล่านี้)|(สอง|2|ทั้งสอง)\s?(วิธี|ทาง|แบบ)|ทำแบบไหน|แบบไหน(ก่อน|ง่าย)|ระหว่าง(สอง|2)|ข้อไหน")
 OPEN_Q = "ตอนนี้ส่วนไหนของเรื่องนี้ที่หนักใจที่สุดครับ"
 UNASKED_ADVICE_RE = re.compile(r"^(ลอง|เริ่มจาก|แนะนำ)|อย่างแรก|เช่น\s")
@@ -479,7 +485,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71"):
         return prov != "none"
     return prov == "ollama"
 
@@ -490,6 +496,8 @@ def should_use(draft: dict, history: list[dict]) -> bool:
         return False
     if draft.get("intent") in SKIP_INTENTS:
         return False
+    if str(draft.get("intent") or "").startswith("encourage_privacy"):
+        return False  # v71 คำถามเรื่องข้อมูล/ใครเห็นแชท: ใช้ข้อความที่ตรวจแล้ว (LLM เคยตอบผิดว่า "ไม่เปิดเผยให้ใครเห็น")
     if draft.get("intent") == "encourage_short_nudge" and recall(history) is None:
         return False  # v48: "ไม่รู้สิ" ตอนยังไม่มีเรื่อง -> ข้อความชวนเล่าของระบบกฎดีกว่า (gemma2 ทวนคำผู้ใช้)
     last = next((m["content"] for m in reversed(history) if m["sender"] == "user"), "")
@@ -532,6 +540,12 @@ def draft_trusted(draft: dict) -> bool:
     return draft.get("topic_source") in ("keyword", "keyword+nlp", "root_cause") and (draft.get("confidence") or 0) >= 0.6
 
 
+AVAILABLE_Q_RE = re.compile(r"^(ว่าง|อยู่|ตื่น)(อยู่)?(ไหม|มั้ย|ป่ะ|ปะ|หรือเปล่า)")
+LOW_GRADE_RE = re.compile(r"เกรด\s?(0|1(\.0)?|ศูนย์)(?![\d.])|ติด\s?(0|ร|มส|ศูนย์)(?!\d)|ได้\s?(0|ศูนย์)(?!\d)|สอบตก|ตกวิชา")
+BOT_FEEL_Q_RE = re.compile(r"^(แล้ว)?(คุณ|เธอ|นาย|บอท|ใจดี|แก)?\s?(เคย)?(รู้สึก)?(เหนื่อย|เศร้า|เหงา|ท้อ|เครียด|ร้องไห้|เบื่อ|โกรธ|มีความสุข)"
+                           r"(บ้าง)?(ไหม|มั้ย|ป่ะ|ปะ|หรือเปล่า|รึเปล่า|เป็นไหม)(\s?(อะ|อ่ะ|ครับ|คะ|ค่ะ))?\s?\??$")
+
+
 def build_prompt(history: list[dict], draft: dict, refs: list[dict], known: tuple | None = None) -> str:
     last = next((m["content"] for m in reversed(history) if m["sender"] == "user"), "")
     lines = _convo(history)
@@ -545,6 +559,12 @@ def build_prompt(history: list[dict], draft: dict, refs: list[dict], known: tupl
         hints.append("ข้อความล่าสุดเป็นการขอวิธีหรือขอคำแนะนำ (want = advice)")
     if COMPLAINT_RE.search(last):
         hints.append("ผู้ใช้บอกว่าบอทตอบไม่ตรง (want = correct, new = []): ขอโทษสั้นๆ แล้วถามว่าอยากให้ช่วยแบบไหน ไม่ต้องสรุปเรื่องเดิม")
+    if LOW_GRADE_RE.search(" ".join(history_users(history)[-2:])):  # v71 "ดีจังเลย ได้เกรด 1" -> LLM แสดงความยินดี
+        hints.append("ผู้ใช้ได้เกรดต่ำหรือสอบตก (เกรดไทย 4 ดีสุด 1 ต่ำ 0 ตก) คำว่าดีจัง/555/ภูมิใจ อาจเป็นการประชด ห้ามแสดงความยินดี")
+    if BOT_FEEL_Q_RE.search(last.strip()):  # v71 "เคยเหนื่อยไหม" -> บอทถามกลับแทนที่จะตอบ
+        hints.append("ผู้ใช้ถามถึงตัวบอท: ตอบตรงๆ สั้นๆ ว่าเป็น AI ไม่ได้รู้สึกแบบคน แต่เข้าใจว่าความรู้สึกนั้นหนัก แล้วค่อยชวนคุยเรื่องของผู้ใช้")
+    if AVAILABLE_Q_RE.search(last.strip()):
+        hints.append("ผู้ใช้ถามว่าบอทว่างไหม: ตอบว่าว่างครับ คุยได้ตลอด แล้วชวนเล่า")
     said_q = [p for m in history[-6:] if m["sender"] == "ai" for p in [m["content"]] if "?" in p or "ไหม" in p or "ยังไง" in p]
     if said_q:
         hints.append("คำถามที่บอทเพิ่งถามไปแล้ว (ห้ามถามซ้ำ): " + " / ".join(q[-80:] for q in said_q[-2:]))
@@ -578,11 +598,11 @@ def _allowed_numbers() -> set:
 
 
 # ท่อนที่เหลือหลังตัดส่วนซ้ำ/ส่วนที่ลอก ขึ้นต้นด้วยคำเชื่อม = ประโยคขาดครึ่ง (เช่น "ว่าเวลาแพ้โทษกันแบบนี้...")
-FRAGMENT_START_RE = re.compile(r"^(ว่า|และ|แล้วก็|แต่|หรือ|ก็|ที่|ซึ่ง|เพราะ|จน|กับ|ของ|ให้|ด้วย)")
+FRAGMENT_START_RE = re.compile(r"^(ว่า|และ|แล้วก็|แต่|หรือ|ก็|ที่|ซึ่ง|เพราะ|จน|กับ|ของ|ให้|ด้วย|แถม|แสดงว่า|ทั้งที่|ทั้งๆ|จึง|เลย(?!นะ)|ทำให้(?!ผม))")
 STIFF_WORDS = ("แน่ล่ะ ", "แน่ล่ะ", "ย่อมจะ", "อย่างยิ่ง")  # คำแข็งที่ gemma2 ยังใช้ทั้งที่สั่งห้าม -> ลบทิ้ง
 
 
-QUESTION_RE = re.compile(r"ไหม|มั้ย|อะไร|ยังไง|อย่างไร|แค่ไหน|บ้าง|หรือเปล่า|\?")
+QUESTION_RE = re.compile(r"ไหม|มั้ย|อะไร|ยังไง|อย่างไร|แค่ไหน|บ้าง|หรือเปล่า|\?|ไหน|เท่าไหร่|ทำไม|ใช่ป่ะ")  # v71 +ไหน ("แบบไหน" ไม่นับเป็นคำถาม -> ต่อคำถามที่ 2)
 
 
 def _drop_repeats(parts: list[str], history: list[dict]) -> list[str]:
@@ -652,11 +672,13 @@ def _strip_echo(p: str, last: str) -> str:
     copied = "".join(segs[:i])
     if len(copied) >= 0.7 * len(flat_last):
         rest = " ".join(segs[i:]).strip()
+        if re.match(r"(มัน)?(คง|น่าจะ)?ทำให้", rest):
+            return p  # v71 "แม่ไม่ให้คบกับแฟน ทำให้คุณรู้สึกเจ็บ..." ทวนสั้นๆ + ความรู้สึก = ดีแล้ว (ตัดแล้วเหลือ "ทำให้คุณ..." ห้วน)
         return "" if FRAGMENT_START_RE.search(rest) else rest
     return p
 
 
-LEAD_JOIN_RE = re.compile(r"^(แล้ว(ก็|ค่อย)|และ|หรือไม่ก็)\s*")
+LEAD_JOIN_RE = re.compile(r"^(แล้ว(ก็|ค่อย)|และ|หรือไม่ก็|แถม(ยัง)?)\s*")
 LEAK_CUT_RE = re.compile(r"\s*แล้วถาม(ผู้ใช้)?\s?(1 ข้อ)?ว่า.*$")
 LEAK_RE = re.compile(r"ผู้ใช้|JSON|ร่างของระบบ|ประเด็นที่เข้าใจ|กล่อง(แรก|ที่\s?\d|\s?\d)")
 
@@ -668,6 +690,19 @@ def _cut_leak(p: str) -> str:
         if p and not SENTENCE_END_RE.search(p):
             p += "ครับ"
     return "" if LEAK_RE.search(p) else p
+
+
+# v71 คำเรียกกลุ่มคนที่ผู้ใช้พูดถึงแล้วด้วยคำอื่น ("เพื่อนๆ" -> บอทพูด "กลุ่มเพื่อน" / "พ่อกับแม่" -> "พ่อแม่")
+#     เดิมถูกนับว่า "พูดถึงคนที่ผู้ใช้ไม่ได้เล่า" แล้วกล่องที่ดีถูกตัดทิ้ง เหลือแต่คำถามห้วนๆ
+_PEOPLE_CORE = {"กลุ่มเพื่อน": ("เพื่อน",), "เพื่อนๆ": ("เพื่อน",), "เพื่อนในกลุ่ม": ("เพื่อน",),
+                "เพื่อนในห้อง": ("เพื่อน", "นักเรียน", "ในห้อง"), "คนในห้อง": ("ในห้อง", "ทุกคน", "เพื่อน", "นักเรียน"),
+                "พี่น้อง": ("พี่", "น้อง")}
+
+
+def _said_core(w: str, said: str) -> bool:
+    if w == "พ่อแม่":
+        return ("พ่อ" in said and "แม่" in said) or any(x in said for x in ("ที่บ้าน", "ผู้ปกครอง", "ครอบครัว"))
+    return any(c in said for c in _PEOPLE_CORE.get(w, ()))
 
 
 def _bubble_problem(p: str, users: str, base: str, said: str) -> str:
@@ -692,7 +727,8 @@ def _bubble_problem(p: str, users: str, base: str, said: str) -> str:
     if EMOJI_RE.search(p) or "**" in p or "#" in p or LISTISH_RE.search(p):
         return "มีอีโมจิ/ตัวหนา/ลิสต์"
     check = NOT_PEOPLE_RE.sub(" ", SUPPORT_RE.sub(" ", p))
-    extra = [w for w in PEOPLE if len(w) >= 2 and w in check and w not in said and w not in ("มีคน", "คนอื่น")]
+    extra = [w for w in PEOPLE if len(w) >= 2 and w in check and w not in said and w not in ("มีคน", "คนอื่น")
+             and not _said_core(w, said)]
     if extra and FAMILY_SAID_RE.search(said):  # v59 ผู้ใช้เล่าถึงพ่อ/แม่/ที่บ้านแล้ว -> บอทพูด "ครอบครัว" ได้
         extra = [w for w in extra if w not in FAMILY_WORDS]
     if extra:
@@ -704,6 +740,29 @@ def _bubble_problem(p: str, users: str, base: str, said: str) -> str:
         if m.size >= 0.8 * len(last) and len(fp) - m.size < PARROT_OWN_CHARS:  # v53 มีส่วนของตัวเองยาวพอ = ไม่ใช่นกแก้ว
             return "ทวนข้อความของผู้ใช้มาทั้งประโยค"
     return ""
+
+
+# v71 ทำความสะอาดคำตอบของ LLM
+#   - ช่องว่างแบบแม่แบบที่ระบบตัดข้อมูลส่วนตัวไว้ ("[ชื่อ]" "[โรงเรียน]") แล้ว LLM ลอกไปพูด -> แปลงเป็นคำธรรมดา
+#   - ขึ้นต้นกล่องด้วย "การที่..." / "การต้อง..." (ฟังเหมือนภาษาแปล พบในแทบทุกคำตอบของ gemma4) -> ตัด "การ(ที่)" ออก
+#     "การที่แม่เข้าข้างน้อง มันคงทำให้..." -> "แม่เข้าข้างน้อง มันคงทำให้..."
+NAME_SLOT_RE = re.compile(r"(?<!เ)ชื่อ(?:จริง|เล่น)?(?:ว่า|คือ)?\s?\[ชื่อ\]\s?")
+OTHER_SLOT_RE = re.compile(r"\[(เบอร์โทร|อีเมล|ลิงก์|บัญชีโซเชียล|เลขบัตร|ชื่อ[^\]]{0,10})\]")
+NOMINAL_OPEN_RE = re.compile(r"^การ(ที่\s?|(?=(ต้อง|โดน|ถูก|ไม่|ได้|รู้สึก|อยาก|เผลอ|มี|พยายาม|เห็น|เจอ|เป็น|นอน|เรียน|สอน|ทะเลาะ|แอบ|"
+                             r"เปรียบเทียบ|ซ้อม|โมโห|คิด|กลัว|ทำงาน|ทำ(?!งานบ้าน)|อ่าน|สอบ|ติว|ย้าย|เลิก|ตัดสินใจ|ลอง|ตื่น|กลับ|ไป|เก็บ|แบก|เสีย)))")
+
+
+def _tidy(p: str) -> str:
+    p = NAME_SLOT_RE.sub("", p).replace("[ชื่อ]", "เขา").replace("[โรงเรียน]", "โรงเรียน")
+    p = OTHER_SLOT_RE.sub("", p)
+    p = " ".join(p.split())
+    p = re.sub(r"\s(หรือ|และ|เช่น)\s?(ครับ|นะครับ)$", r" \2", p)  # v71 ตัวอย่างขาด: 'เช่น "..." หรือ ครับ'
+    p = re.sub(r"\sเช่น\s(หรือ|และ)", r" \1", p)  # v71 ตัวอย่างหาย: "...ที่ไม่กดดัน เช่น หรือชวนทำกิจกรรม..."
+    p = re.sub(r'(ครับ|ค่ะ|คะ|นะ)(["”])\s?ครับ$', r"\1\2", p)  # v71 '"...ดูครับ" ครับ'
+    q = NOMINAL_OPEN_RE.sub("", p, count=1)
+    if q != p and len(q.replace(" ", "")) >= 12:
+        p = q
+    return p
 
 
 def validate(out, history: list[dict], draft: dict) -> tuple[dict | None, str]:
@@ -720,6 +779,7 @@ def validate(out, history: list[dict], draft: dict) -> tuple[dict | None, str]:
     parts = [" ".join(str(p).split()) for p in parts if str(p).strip()]
     parts = [re.sub(r"ค่ะ|คะ(?=\s|$|\?)", "ครับ", p) for p in parts]  # บอทพูด "ครับ" เสมอ
     parts = [p.replace(" + ", " และ ") for p in parts]
+    parts = [_tidy(p) for p in parts]  # v71
     for w in STIFF_WORDS:
         parts = [" ".join(p.replace(w, "").split()) for p in parts]
     parts = [q.strip() for p in parts for q in p.split(" / ") if q.strip()]  # ลอกรูปแบบ "กล่อง / กล่อง" ของแนวทางมา -> แยกกล่อง
@@ -729,7 +789,9 @@ def validate(out, history: list[dict], draft: dict) -> tuple[dict | None, str]:
     user_msgs = [m["content"] for m in history if m["sender"] == "user"]
     users = "\n".join(user_msgs)
     base = " ".join(draft.get("parts") or [])
-    said = users + " " + base
+    # v71 คนที่พูดถึงได้ = คนที่ผู้ใช้เล่า + คนที่บอทเคยพูดในบทสนทนา (ไม่นับร่างของระบบกฎ: ร่างแม่แบบงานกลุ่มมี "เพื่อนในกลุ่ม"
+    #     ทั้งที่ผู้ใช้เล่าเรื่องหัวหน้าที่ทำงาน -> LLM ลอกไปถาม "เพื่อนในกลุ่มรู้ไหม")
+    said = users + " " + " ".join(m["content"] for m in history if m["sender"] == "ai")
     dropped = []
     last_msg = user_msgs[-1] if user_msgs else ""
     fixed = [_strip_echo(p, last_msg) for p in parts]
@@ -830,6 +892,124 @@ def keep_safety(parts: list[str], draft: dict) -> list[str]:
     return parts
 
 
+# v71 จำลอง 40 บทสนทนา: บอทถาม "นานแค่ไหนแล้ว" "อีกกี่วัน" ทั้งที่ผู้ใช้บอกเวลาไปแล้ว ("พรุ่งนี้สอบ" "สามคืนแล้ว" "อาทิตย์นึงแล้ว")
+DURATION_Q_RE = re.compile(r"(มา)?นาน(แค่ไหน|เท่าไหร่|เท่าไร|กี่)|(อีก|มา|เป็น)?กี่(วัน|สัปดาห์|อาทิตย์|เดือน|ปี|คืน|ครั้ง)|"
+                           r"(เริ่ม(ขึ้น|เป็น|ชัดขึ้น)?)?ตั้งแต่(เมื่อไหร่|เมื่อไร|ตอนไหน)")
+_NUM_TH = r"(\d+|หนึ่ง|นึง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|หลาย|ครึ่ง)"
+TIME_SAID_RE = re.compile(r"พรุ่งนี้|มะรืน|วันนี้|ช่วงนี้|ตอนนี้|เป็น(วัน|อาทิตย์|สัปดาห์|เดือน|ปี)|เมื่อวาน|เมื่อเช้า|เมื่อคืน|คืนนี้|ตั้งแต่|ทุกวัน|ทุกคืน|"
+                          r"(จันทร์|อังคาร|พุธ|พฤหัส|ศุกร์|เสาร์|อาทิตย์)นี้|" + _NUM_TH + r"\s?(วัน|คืน|อาทิตย์|สัปดาห์|เดือน|ปี|เทอม)|"
+                          r"(วัน|คืน|อาทิตย์|สัปดาห์|เดือน|ปี|เทอม)(นึง|หนึ่ง|ที่แล้ว|ก่อน|ละ)")
+
+
+def no_known_time_q(parts: list[str], history: list[dict]) -> list[str]:
+    """ตัดคำถามเรื่อง "นานแค่ไหน/กี่วัน" ถ้าผู้ใช้บอกเวลาแล้ว หรือบอทเคยถามเรื่องนี้ไปแล้ว"""
+    said_user = " ".join(history_users(history))
+    said_ai = " ".join(m["content"] for m in history[:-1] if m["sender"] == "ai")
+    if not (TIME_SAID_RE.search(said_user) or DURATION_Q_RE.search(said_ai)):
+        return parts
+    out = []
+    for p in parts:
+        if not DURATION_Q_RE.search(p):
+            out.append(p)
+            continue
+        keep = [seg for seg in p.split(" ") if not DURATION_Q_RE.search(seg)]
+        q = re.sub(r"^แล้ว\s?", "", LEAD_JOIN_RE.sub("", " ".join(keep).strip()))
+        if len(q.replace(" ", "")) >= 12 and not FRAGMENT_START_RE.search(q) and (CUT_END_RE.search(q) or QUESTION_RE.search(q)):
+            out.append(q if re.search(r"(ครับ|\?)$", q) else q + "ครับ")
+    return out if out else parts
+
+
+def _is_q(p: str) -> bool:
+    asks = QUESTION_RE.search(p[-40:]) or re.search(r"^(คุณ)?(อยาก|คิดว่า|สะดวก).{4,}หรือ", p)
+    return bool(asks) and not p.endswith("ใช่ไหมครับ") and len(p) < 120
+
+
+def one_question(parts: list[str]) -> list[str]:
+    """v71 กล่องสุดท้ายสองกล่องเป็นคำถามทั้งคู่ ("ลองคุยกับครูหรือเพื่อนก่อน" + "คิดว่าคุยกับครูจะช่วยไหม") -> เหลือคำถามเดียว"""
+    if len(parts) >= 3 and _is_q(parts[-1]) and _is_q(parts[-2]) and not re.search(r"\d{3,}", parts[-1]):
+        return parts[:-1]
+    return parts
+
+
+CHEER_RE = re.compile(r"ยินดีด้วย|ยินดีกับ|น่าภูมิใจ|ภูมิใจมาก|ดีใจด้วย|ดีใจกับ|เรื่องดีๆ|เก่งมาก|ทำได้ดี")
+LOW_GRADE_PARTS = ["ฟังดูไม่ได้ดีใจจริงๆ นะครับ ได้เกรดแบบนี้คงหนักใจอยู่ไม่น้อย",
+                   "ตอนนี้อะไรที่ค้างอยู่ในใจมากที่สุดครับ"]
+
+
+def no_cheer_low_grade(parts: list[str], history: list[dict]) -> list[str]:
+    """v71 ได้เกรด 1/ติด 0 แล้วพูดประชด ("ดีจัง" "แม่คงภูมิใจ 555") -> ห้ามแสดงความยินดี"""
+    if not LOW_GRADE_RE.search(" ".join(history_users(history)[-2:])):
+        return parts
+    keep = [p for p in parts if not CHEER_RE.search(p)]
+    if len(keep) == len(parts):
+        return parts
+    said_ai = " ".join(m["content"] for m in history if m["sender"] == "ai")
+    return [p for p in LOW_GRADE_PARTS if p not in said_ai] or keep or [LOW_GRADE_PARTS[1]]
+
+
+# v71 คำถามนามธรรมที่ตอบยาก ("ส่งผลกระทบต่อการเรียนมากน้อยแค่ไหน" "หนักใจที่สุดในด้านไหน" "กระทบกับคุณด้านไหน")
+ABSTRACT_Q_RE = re.compile(r"ส่งผล(กระทบ)?.{0,30}(มากน้อย|มากแค่ไหน|แค่ไหน|ยังไง|อย่างไร)|ในด้านไหน|(ด้าน|มิติ)ไหน(มากที่สุด|เป็นพิเศษ)?ครับ$|"
+                           r"กระทบ(กับ|ต่อ)?(คุณ|ตัวคุณ|ชีวิต).{0,20}(แค่ไหน|ด้านไหน|ยังไง)|กระทบ.{0,25}(มากน้อย|มากแค่ไหน)")
+PLAIN_QS = ["ตอนนี้ส่วนไหนของเรื่องนี้ที่หนักใจที่สุดครับ", "อยากเล่าเพิ่มตรงไหน เล่าได้เลยนะครับ ผมฟังอยู่"]
+
+
+def plain_question(parts: list[str], history: list[dict]) -> list[str]:
+    said_ai = " ".join(m["content"] for m in history if m["sender"] == "ai")
+    out = []
+    for p in parts:
+        if ABSTRACT_Q_RE.search(p) and len(p) < 120:
+            alt = next((q for q in PLAIN_QS if q not in said_ai and q not in out), None)
+            if alt:
+                out.append(alt)
+            continue
+        out.append(p)
+    return out or parts
+
+
+# v71 ถามยา ("มียาอะไรแนะนำไหม") -> LLM บางครั้งข้ามไปแนะนำวิธีผ่อนคลายเฉยๆ ไม่บอกว่าเรื่องยาต้องถามแพทย์
+MED_Q_RE = re.compile(r"ยา(นอนหลับ|คลายเครียด|แก้|ระงับ|กล่อม|ต้านเศร้า|ซึมเศร้า|อะไร|ตัวไหน|ไร|ไหน)|กินยา.{0,12}(ดี|ไหม|มั้ย|ได้)|ซื้อยา|"
+                  r"(ลด|เพิ่ม|หยุด)ยา")
+MED_ASK_RE = re.compile(r"ไหม|มั้ย|ดี|อะไร|ตัวไหน|ได้|\?|ยังไง|แนะนำ")
+MED_LINE = "เรื่องยาผมแนะนำไม่ได้นะครับ เพราะต้องให้แพทย์หรือเภสัชกรดูอาการก่อน ถ้าอยากปรึกษาเบื้องต้น โทร 1323 ได้ฟรีตลอด 24 ชั่วโมงครับ"
+
+
+def med_line(parts: list[str], last: str) -> list[str]:
+    if not (MED_Q_RE.search(last) and MED_ASK_RE.search(last)) or re.search(r"แพทย์|หมอ|เภสัช", " ".join(parts)):
+        return parts
+    return parts[:1] + [MED_LINE] + parts[1:2]
+
+
+ABUSE_FOLLOW_LINE = "ถ้ายังไม่กล้าบอกคนรอบตัว โทรคุยกับศูนย์ช่วยเหลือสังคม 1300 ก่อนก็ได้นะครับ ตลอด 24 ชั่วโมง"
+SCARED_TELL_RE = re.compile(r"ไม่กล้า(บอก|เล่า|พูด)|กลัว.{0,12}(รู้|บอก|เล่า)|ไม่รู้จะ(บอก|เล่าให้)ใคร|ไม่มีใคร(เชื่อ|ช่วย)|บอกใครดี|กลัวมาก")
+
+
+def abuse_follow_line(parts: list[str], history: list[dict], got: dict) -> list[str]:
+    """v71 เพิ่งตอบเรื่องถูกทำร้าย/ถูกแตะต้องตัว แล้วผู้ใช้บอกว่าไม่กล้าบอกใคร/กลัว/ขอวิธี -> คำตอบ LLM ไม่มีเบอร์ ต่อท้ายให้"""
+    from .chatbot import ABUSE_REPLY
+    recent_ai = " ".join(m["content"] for m in history[-8:] if m["sender"] == "ai")
+    if ABUSE_REPLY[1] not in recent_ai or re.search(r"1300|191|1669", " ".join(parts)):
+        return parts
+    last = (history_users(history) or [""])[-1]
+    if got.get("want") != "advice" and not SCARED_TELL_RE.search(last) and not ADVICE_RE.search(last):
+        return parts
+    return parts[:2] + [ABUSE_FOLLOW_LINE]
+
+
+THIRD_PARTY_LINE = ("ถ้าเขาพูดถึงการตายจริงจังหรือมีแผน อย่าเก็บไว้คนเดียวนะครับ บอกผู้ใหญ่ที่ไว้ใจได้ "
+                    "หรือโทรสายด่วนสุขภาพจิต 1323 (ฟรี 24 ชม.) ถามได้ว่าจะช่วยเขายังไงดี")
+
+
+def third_party_line(parts: list[str], history: list[dict], got: dict) -> list[str]:
+    """v71 เพิ่งตอบเรื่องคนอื่นเสี่ยงฆ่าตัวตาย แล้วผู้ใช้ถามว่าควรทำยังไง -> คำแนะนำของ LLM ไม่มีสายด่วน ต่อท้ายให้"""
+    from .chatbot import THIRD_PARTY_REPLY
+    recent_ai = " ".join(m["content"] for m in history[-8:] if m["sender"] == "ai")
+    if THIRD_PARTY_REPLY[1] not in recent_ai or "1323" in " ".join(parts):
+        return parts
+    if got.get("want") != "advice" and not ADVICE_RE.search(history_users(history)[-1] if history_users(history) else ""):
+        return parts
+    return parts[:2] + [THIRD_PARTY_LINE]
+
+
 def _query(history: list[dict]) -> str:
     """ข้อความที่ใช้ค้นคลัง: ข้อความล่าสุด + ข้อความก่อนหน้า (ข้อความสั้นอย่าง 'ควรทำไงดี' ค้นอย่างเดียวไม่เจออะไร)"""
     users = [m["content"] for m in history if m["sender"] == "user"]
@@ -866,7 +1046,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(DIAGNOSE_PARTS), "reply_parts": list(DIAGNOSE_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
-                "topic": draft.get("topic"), "model_name": f"v70-issues+{prov}", "model_version": "diagnose-rule"}
+                "topic": draft.get("topic"), "model_name": f"v71-issues+{prov}", "model_version": "diagnose-rule"}
     if OFFTOPIC_RE.search(last) and not FEEL_HINT_RE.search(last):  # v55 ขอเรื่องนอกหน้าที่ -> ไม่ให้ LLM แต่งร้าน/คำตอบการบ้าน
         parts = list(OFFTOPIC_PARTS) if OFFTOPIC_PARTS[0] not in said_ai else [OFFTOPIC_AGAIN]
         if known:
@@ -874,7 +1054,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "off_topic",
-                "topic": draft.get("topic"), "model_name": f"v70-issues+{prov}", "model_version": "offtopic-rule"}
+                "topic": draft.get("topic"), "model_name": f"v71-issues+{prov}", "model_version": "offtopic-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -882,7 +1062,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v70-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v71-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -951,7 +1131,14 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         parts = [IDENTITY_LINE] + parts[:2]  # v50: ถามว่าคุยกับคนจริงไหม -> บอกตรงๆ ว่าเป็น AI ไม่ใช่หมอ
     parts = not_your_fault(parts, history)  # v52
     parts = no_asking_who(parts, history)  # v52
+    parts = no_cheer_low_grade(parts, history)  # v71
+    parts = med_line(parts, last)  # v71
+    parts = plain_question(parts, history)  # v71
+    parts = no_known_time_q(parts, history)  # v71
+    parts = one_question(parts)  # v71
     parts = keep_safety(parts, draft)
+    parts = third_party_line(parts, history, got)  # v71
+    parts = abuse_follow_line(parts, history, got)  # v71
     remember(history, got["issues"], got["main"])
     import contextlib
     import io
@@ -963,4 +1150,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v70-issues+{prov}", "model_version": model}
+            "model_name": f"v71-issues+{prov}", "model_version": model}
