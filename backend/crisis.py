@@ -423,6 +423,23 @@ _BLEED_OTHER_RE = re.compile(r"เลือดกำเดา|ประจำเ
 _SELF_CUT_RE = re.compile(r"กรีด|เฉือน|ทำร้ายตัวเอง|ตัดข้อมือ|ใบมีด|คัตเตอร์")
 
 
+# v90 อันตรายเฉพาะหน้าของ "คนอื่น" (เพื่อนยืนบนดาดฟ้า / น้องกินยาไป 20 เม็ด): ระดับเท่าเดิม (HIGH, imminent) แค่เปลี่ยนถ้อยคำ
+_IMMINENT_OTHER_RE = re.compile(r"(เพื่อน|น้อง|พี่|แม่|พ่อ|ลูก|แฟน|นักเรียน|เขา|สามี|ภรรยา|ยาย|คุณตา|ป้า|ลุง|หลาน)"
+                                r"\S{0,10}(ยืน|นั่ง|อยู่บน|กิน|กรีด|มี(ยา|มีด|เชือก)|บอกว่าจะ|จะทำ|กำลัง|เลือด|ไม่ตื่น|ไม่หายใจ)")
+
+
+def imminent_context(text: str) -> str:
+    t = _normalize(text)
+    m = _IMMINENT_OTHER_RE.search(t)
+    if not m:
+        return "self"
+    # มีคำแทนตัวผู้ใช้เป็นคนทำเอง เช่น "แม่ไม่อยู่ ฉันกินยาไป 20 เม็ด" -> เรื่องของผู้ใช้
+    rest = t[:m.start()] + " " + t[m.end():]
+    if re.search(r"(ฉัน|เรา|หนู|ผม|กู)\S{0,6}(กิน|กรีด|ยืน|นั่ง|จะ|กำลัง|มี)", rest):
+        return "self"
+    return "third_party"
+
+
 def _imminent(text: str, prev_user_texts: list[str]) -> bool:
     t = _normalize(text)
     recent_crisis = None
@@ -490,7 +507,7 @@ def assess(text: str, prev_user_texts: list[str] | None = None, age_group: str =
     context = crisis_context(text) if level != "NONE" else "self"
     reply_kind = None
     if imminent:
-        context, reply_kind = "self", "imminent"
+        context, reply_kind = imminent_context(text), "imminent"  # v90
         reasons.append("crisis_imminent")
     elif level != "NONE":
         reply_kind = "crisis_third_party" if context == "third_party" else "crisis"

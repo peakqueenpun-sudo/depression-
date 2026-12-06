@@ -45,7 +45,7 @@ LAYOUT_LIMITS = {
     "one_long": (1, MAX_LONG_CHARS),
 }
 # เลขเวอร์ชันของแชทบอท ใช้ตรวจว่าเครื่องเรารันโค้ดชุดล่าสุดจริง (ขึ้นในเทอร์มินัลตอนเปิดเซิร์ฟเวอร์ และใน /api/health)
-CHATBOT_BUILD = "v89-issues"
+CHATBOT_BUILD = "v90-issues"
 
 # ---------------------------------------------------------------------
 # คลังความรู้ต่อหัวข้อ
@@ -1338,16 +1338,25 @@ ABUSE_REPLY = [
 # v87 อันตรายเฉพาะหน้า (มียาในมือ/อยู่บนดาดฟ้า/เลือดไหลไม่หยุด): บอกให้โทร 1669 ตอนนี้ + ทำให้ปลอดภัยทันที
 IMMINENT_REPLY = [
     "ขอบคุณที่บอกผมตรงๆ นะครับ ตอนนี้ความปลอดภัยของคุณสำคัญที่สุด",
-    "โทร 1669 ตอนนี้เลยครับ (ฟรี 24 ชั่วโมง) หรือเรียกคนที่อยู่ใกล้ที่สุดให้มาอยู่ด้วย ถ้ามียาหรือของมีคม วางไว้ให้ห่างตัว หรือออกไปอยู่ตรงที่มีคน",
+    "โทร 1669 ตอนนี้เลยครับ (ฟรี 24 ชม.) หรือเรียกคนใกล้ตัวมาอยู่ด้วย ถ้ามียาหรือของมีคม วางไว้ให้ห่างตัว หรือออกไปอยู่ตรงที่มีคน",
     "ถ้ากินยาไปหรือบาดเจ็บแล้ว ให้ไปโรงพยาบาลหรือโทร 1669 ทันทีนะครับ ผมอยู่ตรงนี้ คุยกับผมระหว่างรอได้เลย",
 ]
+# v90 คนอื่นอยู่ในอันตรายเฉพาะหน้า (ผู้ใช้เป็นคนเห็น/รู้)
+IMMINENT_OTHER_REPLY = [
+    "ขอบคุณที่บอกผมนะครับ ตอนนี้สิ่งสำคัญที่สุดคือความปลอดภัยของเขา",
+    "โทร 1669 ตอนนี้เลยครับ (ฟรี 24 ชม.) หรือ 191 ถ้าเขาอยู่ที่สูงหรือมีอาวุธ อย่าปล่อยเขาอยู่คนเดียว เรียกผู้ใหญ่หรือคนแถวนั้นมาช่วย",
+    "ถ้าเขากินยาหรือบาดเจ็บแล้ว พาไปโรงพยาบาลหรือรอรถ 1669 และเก็บแผงยาไว้ให้หมอดู คุณเองก็ดูแลความปลอดภัยของตัวเองด้วยนะครับ",
+]
+# v90 ถ้าข้อความก่อนหน้าเป็น 1669 ของคนอื่น แล้วรอบนี้ระบบเช็กอิน -> กล่องแรกพูดถึงสถานการณ์ตรงหน้า (คำถามเช็กอินกับ 1323 คงเดิม)
+CHECK_IN_AFTER_OTHER_FIRST = ("ระหว่างรอความช่วยเหลือ อยู่กับเขาไว้ และเก็บแผงยาหรือขวดยาไว้ให้หมอดูด้วยนะครับ "
+                              "เรื่องแบบนี้หนักสำหรับคนที่อยู่ข้างๆ เหมือนกัน")
 CRISIS_THANKS_LINE = "ถ้าความรู้สึกแบบเมื่อกี้กลับมาอีก โทร 1323 ได้ตลอด 24 ชั่วโมง หรือกลับมาคุยกับผมได้เสมอนะครับ"
 
 
-def safety_reply(kind: str, used_text: str = "", minor: bool = True) -> list[str]:
+def safety_reply(kind: str, used_text: str = "", minor: bool = True, context: str = "self") -> list[str]:
     """ข้อความตายตัวของ guardrail แต่ละแบบ (ไม่ส่งให้ AI แต่ง)"""
     if kind == "imminent":
-        return list(IMMINENT_REPLY)
+        return list(IMMINENT_OTHER_REPLY if context == "third_party" else IMMINENT_REPLY)
     if kind == "crisis_third_party":
         return list(THIRD_PARTY_REPLY)
     if kind == "check_in":
@@ -2003,7 +2012,16 @@ def _build_reply(history: list[dict], sentiment: str, used_replies: set | None =
         minor = (safety or {}).get("age_group", "unknown") != "adult"
         intent = {"crisis": "crisis", "crisis_third_party": "crisis_third_party",
                   "check_in": "check_in", "abuse": "abuse_disclosure", "imminent": "crisis_imminent"}.get(kind, "crisis")
-        return {"reply_parts": safety_reply(kind, used_text, minor), "reply_text": "", "topic": None,
+        parts = safety_reply(kind, used_text, minor, (safety or {}).get("context") or "self")
+        if kind == "check_in":
+            prev_ai = []
+            for m in reversed(history[:-1] if history and history[-1]["sender"] == "user" else history):
+                if m["sender"] == "user":
+                    break
+                prev_ai.append(m["content"])
+            if IMMINENT_OTHER_REPLY[0] in prev_ai:
+                parts = [CHECK_IN_AFTER_OTHER_FIRST] + parts[1:]
+        return {"reply_parts": parts, "reply_text": "", "topic": None,
                 "intent": intent, "is_crisis": True}
 
     advice = is_advice_request(last)
