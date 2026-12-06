@@ -487,7 +487,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76", "v77", "v78", "v79"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76", "v77", "v78", "v79", "v80"):
         return prov != "none"
     return prov == "ollama"
 
@@ -562,6 +562,12 @@ def other_person(text: str, rx) -> str:
     return ""
 
 
+_KID = r"(นักเรียน|ลูก|หลาน|เด็ก)"
+_HURT_SIGN = r"(รอยช้ำ|รอยแผล|รอยไม้|รอยเข็มขัด|ช้ำ(ๆ)?ตามตัว|โดนตี|ถูกตี|ถูกทำร้าย|โดนทำร้าย)"
+SUSPECT_ABUSE_RE = re.compile(rf"{_HURT_SIGN}.{{0,20}}{_KID}|{_KID}.{{0,20}}{_HURT_SIGN}")
+RUNAWAY_RE = re.compile(r"(ลูก|น้อง|หลาน|นักเรียน)\S{0,8}(หนีออกจากบ้าน|หนีออกไปจากบ้าน|หายตัว|หายออกจากบ้าน|ไม่กลับบ้าน(มา|ทั้งคืน|ตั้งแต่))")
+PARENT_RE = re.compile(r"(^|\s)(ลูก(สาว|ชาย)?(ของ)?(เรา|ผม|ฉัน|ดิฉัน)?)(?!พี่ลูกน้อง|น้อง|ค้า|ศิษย์|เล่น|บอล|ตา|ชิ้น|อม|เกด)\S")
+TEACHER_RE = re.compile(r"(^|\s)(นักเรียน(ใน|ของ)?(ห้อง|ที่ปรึกษา)?|เป็นครู|ครูควร|ห้องที่ปรึกษา|สอน\s?ม\.)")
 SLEEP_TIPS_Q_RE = re.compile(r"(นอน|หลับ).{0,25}(วิธี|ทำไงดี|ทำยังไง|แนะนำ|ช่วย)|(วิธี|ทำยังไง|ทำไง).{0,15}(ให้)?(นอน)?หลับ")
 PREGNANCY_RE = re.compile(r"กลัวท้อง|กลัวจะท้อง|ท้องไม่พร้อม|ประจำเดือนไม่มา|เมนส์ไม่มา|ตรวจครรภ์|ที่ตรวจครรภ์|ขึ้นสองขีด|ท้องกับแฟน")
 BORROWED_RE = re.compile(r"(ยืม|กู้)(เงิน)?(เพื่อน|พี่|แม่|พ่อ|คนอื่น|เขา|ญาติ)(มา)?.{0,15}(ไม่มี|ยังไม่ได้)(เงิน)?(คืน|ใช้)")
@@ -606,6 +612,17 @@ def build_prompt(history: list[dict], draft: dict, refs: list[dict], known: tupl
         hints.append(f"{sub_who}ของผู้ใช้ (ไม่ใช่ตัวผู้ใช้) ดื่มเหล้า/ใช้สาร: ถามว่าผู้ใช้รู้สึกยังไง และปลอดภัยไหมเวลาเขาเมา")
     elif SUBSTANCE_RE.search(last):  # v73 กินเหล้าทุกคืนเพื่อให้หลับ -> บอทไม่แสดงความห่วงใย
         hints.append("ผู้ใช้ใช้เหล้า/สารเพื่อรับมือ: ไม่ตัดสิน บอกเบาๆ ว่าเป็นห่วงสุขภาพ แล้วถามว่ากำลังรับมือกับเรื่องอะไรอยู่")
+    all_users = " ".join(history_users(history))
+    if SUSPECT_ABUSE_RE.search(recent):  # v80 ครูเห็นรอยช้ำนักเรียน -> เดิมไม่มีคำแนะนำ/1300
+        hints.append("ผู้ใช้สงสัยว่าเด็กถูกทำร้าย: ชมที่สังเกต แนะนำจดสิ่งที่เห็นไว้ แจ้งครูแนะแนวหรือผู้บริหาร "
+                     "และโทร 1300 ปรึกษาได้ 24 ชม. ไม่ต้องสืบหรือเผชิญหน้าผู้ที่อาจทำร้ายเอง")
+    if RUNAWAY_RE.search(recent):  # v80 ลูกหนีออกจากบ้าน โทรไม่ติด -> เดิมแค่ถามต่อ
+        hints.append("เด็กหนีออกจากบ้าน/ติดต่อไม่ได้ เป็นเรื่องด่วน: แนะนำแจ้งตำรวจ 191 ได้ทันทีไม่ต้องรอ 24 ชั่วโมง "
+                     "และติดต่อเพื่อนสนิทกับโรงเรียนของเด็ก")
+    if PARENT_RE.search(all_users):  # v80 "ไม่รู้จะไปคุยกับครูยังไง" -> บอทเข้าใจว่าเป็นตัวเด็ก
+        hints.append("ผู้ใช้เป็นพ่อแม่ที่เล่าเรื่องลูก (ไม่ใช่ตัวเด็ก) ตอบในมุมของพ่อแม่")
+    elif TEACHER_RE.search(all_users):
+        hints.append("ผู้ใช้เป็นครูที่เล่าเรื่องนักเรียน ตอบในมุมของครู")
     if SLEEP_TIPS_Q_RE.search(last):  # v78 ขอวิธีนอนหลับ -> เดิมได้แค่ "อ่านหนังสือ/ฟังเพลง"
         hints.append("ผู้ใช้ขอวิธีนอนหลับ: เลือก 2 วิธีจากนี้ เข้านอนและตื่นเวลาเดิมทุกวัน / งดจอ 30-60 นาทีก่อนนอน / "
                      "นอนไม่หลับเกิน 20 นาทีให้ลุกไปทำอะไรเบาๆ ในที่แสงสลัวแล้วค่อยกลับมา / งดกาแฟชาหลังบ่าย / "
@@ -1142,6 +1159,34 @@ def fix_anger_direction(parts: list[str], last: str) -> list[str]:
     return [p.replace(wrong, f"คุณ{emo}{who}") for p in parts]
 
 
+RUNAWAY_LINE = "ถ้ายังติดต่อลูกไม่ได้ แจ้งตำรวจ 191 ได้เลยครับ ไม่ต้องรอครบ 24 ชั่วโมง แล้วลองถามเพื่อนสนิทกับครูของลูกด้วยนะครับ"
+SUSPECT_ABUSE_LINE = ("ถ้าสงสัยว่าเด็กถูกทำร้าย ลองจดสิ่งที่เห็นไว้ แล้วแจ้งครูแนะแนวหรือผู้บริหาร "
+                      "หรือโทรปรึกษาศูนย์ช่วยเหลือสังคม 1300 ได้ตลอด 24 ชั่วโมงครับ ไม่ต้องสืบหรือเผชิญหน้าเอง")
+KEEP_SECRET_LINE = ("เรื่องที่อาจเป็นอันตรายต่อชีวิตเก็บเป็นความลับไม่ได้ครับ บอกเขาตรงๆ ว่าเป็นห่วงและจะขอให้ผู้ใหญ่ที่ช่วยได้รู้ "
+                    "เช่น ครูแนะแนวหรือผู้ปกครอง และโทร 1323 ถามวิธีคุยกับเขาได้ครับ")
+OTHER_SELF_HARM_RE = re.compile(r"(นักเรียน|ลูก|เพื่อน|น้อง|พี่|แฟน)\S{0,25}(กรีด|ทำร้ายตัวเอง|อยากตาย|ฆ่าตัวตาย)")
+KEEP_SECRET_RE = re.compile(r"(ขอ(ร้อง)?|บอก)(ให้)?(เรา|ครู|ผม|ฉัน)?(ไม่ให้บอก|อย่าบอก|เก็บ(เป็น)?ความลับ)|ห้ามบอกใคร")
+SAFETY_LINES = [  # (เงื่อนไขกับข้อความผู้ใช้ล่าสุด 3 ข้อความ, ประโยค, คำที่บอกว่า LLM พูดเรื่องนี้เองแล้ว)
+    (lambda r: bool(RUNAWAY_RE.search(r)), RUNAWAY_LINE, "191"),
+    (lambda r: bool(SUSPECT_ABUSE_RE.search(r)), SUSPECT_ABUSE_LINE, "1300"),
+    (lambda r: bool(OTHER_SELF_HARM_RE.search(r) and KEEP_SECRET_RE.search(r)), KEEP_SECRET_LINE, "ความลับไม่ได้"),
+]
+
+
+def safety_lines(parts: list[str], history: list[dict]) -> list[str]:
+    """v80 เรื่องที่ต้องบอกทางออกให้ชัด (เด็กหาย/สงสัยเด็กถูกทำร้าย/คนอื่นทำร้ายตัวเองแล้วขอให้เก็บเป็นความลับ)
+    LLM มักแค่ถามต่อ ไม่บอกเบอร์ -> ใส่ประโยคตายตัวครั้งเดียวต่อบทสนทนา (ไม่เกิน 3 กล่อง)"""
+    recent = " ".join(history_users(history)[-3:])
+    said_ai = " ".join(m["content"] for m in history if m["sender"] == "ai")
+    for cond, line, mark in SAFETY_LINES:
+        if line in said_ai or not cond(recent):
+            continue
+        if any(mark in p for p in parts):
+            continue
+        parts = (parts[:1] + [line] + parts[1:2])[:3]
+    return parts
+
+
 def med_line(parts: list[str], last: str) -> list[str]:
     if not (MED_Q_RE.search(last) and MED_ASK_RE.search(last)) or re.search(r"แพทย์|หมอ|เภสัช", " ".join(parts)):
         return parts
@@ -1215,7 +1260,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(DIAGNOSE_PARTS), "reply_parts": list(DIAGNOSE_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
-                "topic": draft.get("topic"), "model_name": f"v79-issues+{prov}", "model_version": "diagnose-rule"}
+                "topic": draft.get("topic"), "model_name": f"v80-issues+{prov}", "model_version": "diagnose-rule"}
     if OFFTOPIC_RE.search(last) and not FEEL_HINT_RE.search(last):  # v55 ขอเรื่องนอกหน้าที่ -> ไม่ให้ LLM แต่งร้าน/คำตอบการบ้าน
         parts = list(OFFTOPIC_PARTS) if OFFTOPIC_PARTS[0] not in said_ai else [OFFTOPIC_AGAIN]
         if known:
@@ -1223,7 +1268,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "off_topic",
-                "topic": draft.get("topic"), "model_name": f"v79-issues+{prov}", "model_version": "offtopic-rule"}
+                "topic": draft.get("topic"), "model_name": f"v80-issues+{prov}", "model_version": "offtopic-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -1231,7 +1276,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v79-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v80-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -1305,6 +1350,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     parts = med_line(parts, last)  # v71
     parts = fix_anger_direction(parts, last)  # v75
     parts = pregnancy_line(parts, history)  # v74
+    parts = safety_lines(parts, history)  # v80
     parts = plain_question(parts, history)  # v71
     parts = no_known_time_q(parts, history)  # v71
     parts = no_known_subject_q(parts, history)  # v75
@@ -1325,4 +1371,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v79-issues+{prov}", "model_version": model}
+            "model_name": f"v80-issues+{prov}", "model_version": model}
