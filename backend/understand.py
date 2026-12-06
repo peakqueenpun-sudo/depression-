@@ -53,6 +53,7 @@ SUPPORT_RE = re.compile(r"(คุยกับ|เล่าให้|ปรึก
 ADVICE_RE = re.compile(r"ทำ(ไง|ยังไง|อย่างไร)ดี|ควร(ทำ|จะ|พูด|เริ่ม|บอก)|ไม่รู้จะ(ทำ|เริ่ม|พูด)|ขอวิธี|มีวิธี|แนะนำหน่อย|"
                        r"ช่วยคิด|ยังไงดี|ทำไงให้|จะทำยังไง|จะแก้|แก้ยังไง|ประโยค")
 ADVICE_GIVEN_RE = re.compile(r"ลอง|เริ่มจาก|วิธี|เช่น|อาจจะ|อาจ(ช่วย|ทำ)|แนะนำ|ทักไป|บอกเขา|คุยกับ|\"")
+GENERIC_PEOPLE_RE = re.compile(r"(กลุ่ม)?เพื่อน(ที่)?สนิท|กลุ่มเพื่อน|เพื่อนๆ|คนที่(ไว้ใจ|สนิท|คุ้นเคย)|คนรู้จัก")  # v78
 SKIP_INTENTS = ("greeting", "thanks", "goodbye", "empty")
 
 # หมวดหัวข้อแบบสั้นให้ LLM เลือก (รายการเต็ม 53 หัวข้อยาวเกินจะลงหน่วยความจำ 2048 โทเคน) ชื่อซ้ายคือหัวข้อในคลังความรู้
@@ -486,7 +487,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76", "v77"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76", "v77", "v78"):
         return prov != "none"
     return prov == "ollama"
 
@@ -561,6 +562,7 @@ def other_person(text: str, rx) -> str:
     return ""
 
 
+SLEEP_TIPS_Q_RE = re.compile(r"(นอน|หลับ).{0,25}(วิธี|ทำไงดี|ทำยังไง|แนะนำ|ช่วย)|(วิธี|ทำยังไง|ทำไง).{0,15}(ให้)?(นอน)?หลับ")
 PREGNANCY_RE = re.compile(r"กลัวท้อง|กลัวจะท้อง|ท้องไม่พร้อม|ประจำเดือนไม่มา|เมนส์ไม่มา|ตรวจครรภ์|ที่ตรวจครรภ์|ขึ้นสองขีด|ท้องกับแฟน")
 BORROWED_RE = re.compile(r"(ยืม|กู้)(เงิน)?(เพื่อน|พี่|แม่|พ่อ|คนอื่น|เขา|ญาติ)(มา)?.{0,15}(ไม่มี|ยังไม่ได้)(เงิน)?(คืน|ใช้)")
 SOCIAL_COMPARE_RE = re.compile(r"(ไอจี|ig|เฟส|ติ๊กต็อก|tiktok|โซเชียล|สตอรี่|story|โพสต์|ลงรูป).{0,25}(เห็น|ดู).{0,10}(เพื่อน|คนอื่น|เขา|ทุกคน)|"
@@ -604,6 +606,10 @@ def build_prompt(history: list[dict], draft: dict, refs: list[dict], known: tupl
         hints.append(f"{sub_who}ของผู้ใช้ (ไม่ใช่ตัวผู้ใช้) ดื่มเหล้า/ใช้สาร: ถามว่าผู้ใช้รู้สึกยังไง และปลอดภัยไหมเวลาเขาเมา")
     elif SUBSTANCE_RE.search(last):  # v73 กินเหล้าทุกคืนเพื่อให้หลับ -> บอทไม่แสดงความห่วงใย
         hints.append("ผู้ใช้ใช้เหล้า/สารเพื่อรับมือ: ไม่ตัดสิน บอกเบาๆ ว่าเป็นห่วงสุขภาพ แล้วถามว่ากำลังรับมือกับเรื่องอะไรอยู่")
+    if SLEEP_TIPS_Q_RE.search(last):  # v78 ขอวิธีนอนหลับ -> เดิมได้แค่ "อ่านหนังสือ/ฟังเพลง"
+        hints.append("ผู้ใช้ขอวิธีนอนหลับ: เลือก 2 วิธีจากนี้ เข้านอนและตื่นเวลาเดิมทุกวัน / งดจอ 30-60 นาทีก่อนนอน / "
+                     "นอนไม่หลับเกิน 20 นาทีให้ลุกไปทำอะไรเบาๆ ในที่แสงสลัวแล้วค่อยกลับมา / งดกาแฟชาหลังบ่าย / "
+                     "ถ้าเป็นหลายสัปดาห์แนะนำปรึกษาแพทย์")
     if SEE_DOCTOR_Q_RE.search(last):  # v73 "ควรไปหาหมอไหม" -> บอทให้เลือกแทนการตอบ
         hints.append("ผู้ใช้ถามว่าควรไปหาหมอไหม: ตอบตรงๆ ว่าควรไปครับ เป็นการดูแลตัวเองที่ดี เริ่มได้ที่โรงพยาบาลใกล้บ้าน หรือโทร 1323 ก่อน")
     if SEXTORTION_RE.search(recent):  # v73 ถูกขู่ปล่อยรูป -> คำแนะนำกว้างเกินไป
@@ -794,6 +800,8 @@ def _bubble_problem(p: str, users: str, base: str, said: str) -> str:
     if EMOJI_RE.search(p) or "**" in p or "#" in p or LISTISH_RE.search(p):
         return "มีอีโมจิ/ตัวหนา/ลิสต์"
     check = NOT_PEOPLE_RE.sub(" ", SUPPORT_RE.sub(" ", p))
+    if ADVICE_GIVEN_RE.search(p):  # v78 "ลองฝึกพูดในกลุ่มเพื่อนสนิท" = ตัวอย่างวิธี ไม่ใช่เดาว่ามีเพื่อนสนิททำอะไร
+        check = GENERIC_PEOPLE_RE.sub(" ", check)
     extra = [w for w in PEOPLE if len(w) >= 2 and w in check and w not in said and w not in ("มีคน", "คนอื่น")
              and not _said_core(w, said)]
     if extra and FAMILY_SAID_RE.search(said):  # v59 ผู้ใช้เล่าถึงพ่อ/แม่/ที่บ้านแล้ว -> บอทพูด "ครอบครัว" ได้
@@ -1006,16 +1014,16 @@ def no_known_time_q(parts: list[str], history: list[dict]) -> list[str]:
 
 
 ORPHAN_CHOICE_RE = re.compile(r"^(แล้ว)?(คุณ)?(อยาก)?(จะ)?(ลอง)?(ทำ(ตาม)?)?(วิธี|ทาง|อัน|แบบ)ไหน(ก่อน)?(ดี)?(ครับ|คะ)?\s?\??$")
+ORPHAN_CHOICE2_RE = re.compile(r"(วิธี|แบบ|ทาง|อัน)ไหน.{0,25}(ก่อน|ง่ายกว่า|ดีกว่า|มากกว่า|ทำได้จริง|พอลอง|น่าลอง)")  # v78
 OPTION_HINT_RE = re.compile(r"หรือ|อย่างแรก|อย่างที่สอง|อีกวิธี|อีกอย่าง|วิธีที่\s?\d|\d\.\s|แบบแรก|ทางแรก")  # v76 ต้องมีมากกว่า 1 ทาง
 
 
 def no_orphan_choice_q(parts: list[str]) -> list[str]:
     """v74 "คุณอยากลองวิธีไหนก่อนดีครับ" ที่เหลืออยู่หลังกล่องที่มีวิธีถูกตัดทิ้ง -> ไม่มีตัวเลือกให้เลือก ตัดออก"""
-    if len(parts) < 2:
-        return parts
     out = []
     for i, p in enumerate(parts):
-        if ORPHAN_CHOICE_RE.search(p.strip()) and not any(OPTION_HINT_RE.search(q) for q in parts[:i]):
+        orphan = ORPHAN_CHOICE_RE.search(p.strip()) or (len(p) < 70 and ORPHAN_CHOICE2_RE.search(p) and not OPTION_HINT_RE.search(p))
+        if orphan and not any(OPTION_HINT_RE.search(q) for q in parts[:i]):
             continue
         out.append(p)
     return out or parts
@@ -1207,7 +1215,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(DIAGNOSE_PARTS), "reply_parts": list(DIAGNOSE_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
-                "topic": draft.get("topic"), "model_name": f"v77-issues+{prov}", "model_version": "diagnose-rule"}
+                "topic": draft.get("topic"), "model_name": f"v78-issues+{prov}", "model_version": "diagnose-rule"}
     if OFFTOPIC_RE.search(last) and not FEEL_HINT_RE.search(last):  # v55 ขอเรื่องนอกหน้าที่ -> ไม่ให้ LLM แต่งร้าน/คำตอบการบ้าน
         parts = list(OFFTOPIC_PARTS) if OFFTOPIC_PARTS[0] not in said_ai else [OFFTOPIC_AGAIN]
         if known:
@@ -1215,7 +1223,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "off_topic",
-                "topic": draft.get("topic"), "model_name": f"v77-issues+{prov}", "model_version": "offtopic-rule"}
+                "topic": draft.get("topic"), "model_name": f"v78-issues+{prov}", "model_version": "offtopic-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -1223,7 +1231,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v77-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v78-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -1317,4 +1325,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v77-issues+{prov}", "model_version": model}
+            "model_name": f"v78-issues+{prov}", "model_version": model}
