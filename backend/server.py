@@ -26,10 +26,10 @@ from .dialogues import answered_yes_to_check
 from . import research_log
 from . import reminders
 from . import admin
-from . import password_reset
+from . import account_store, password_reset
 from .db import get_conn
 from .scoring import SEVERITY_LABEL_TH, score_assessment
-from .security import create_session, get_user_id_from_token, hash_password, now_iso, verify_password
+from .security import REMEMBER_DAYS, SHORT_DAYS, create_session, get_user_id_from_token, hash_password, now_iso, verify_password
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -83,7 +83,7 @@ def _age_band(conn, user_id):
 
 def h_health(conn, user_id, params, body):
     return {"ok": True, "ai_mode": ai_mode(), "chatbot_build": CHATBOT_BUILD, "hotline": "1323", "research_log": research_log.mode(),
-            "reset_email": password_reset.email_enabled()}
+            "reset_email": password_reset.email_enabled(), "accounts": account_store.mode()}
 
 
 def h_register(conn, user_id, params, body):
@@ -125,13 +125,26 @@ def h_register(conn, user_id, params, body):
         (new_user_id, ts),
     )
     _apply_research_consent(conn, new_user_id, body)
+    try:  # v63 บันทึกบัญชีถาวรบน Supabase ก่อน ถ้าไม่สำเร็จ ยกเลิกการสมัคร (กันบัญชีหายตอนรีสตาร์ต/อีเมลซ้ำ)
+        account_store.push_user(conn, new_user_id)
+    except account_store.StoreError as err:
+        conn.rollback()
+        if err.duplicate:
+            raise ApiError(409, "อีเมลนี้ถูกใช้สมัครแล้ว")
+        print(f"⚠️ สมัครสมาชิกไม่สำเร็จ บันทึกบัญชีไป Supabase ไม่ได้: {err.status} {err.message[:120]}")
+        raise ApiError(503, "ระบบบันทึกบัญชีขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้ง")
     conn.commit()
 
-    token = create_session(conn, new_user_id)
+    token = create_session(conn, new_user_id, _session_days(body))
     conn.commit()
     user = row(conn.execute("SELECT user_id, display_name, email, birth_date, gender, is_anonymous, research_consent FROM users WHERE user_id = ?", (new_user_id,)).fetchone())
     user["is_anonymous"] = bool(user["is_anonymous"])
     return {"token": token, "user": user}
+
+
+def _session_days(body: dict) -> int:
+    """v63 ติ๊ก "จดจำฉันไว้" (ค่าเริ่มต้น) = ล็อกอินค้าง 30 วัน, ไม่ติ๊ก = 1 วัน"""
+    return REMEMBER_DAYS if body.get("remember", True) is not False else SHORT_DAYS
 
 
 def h_login(conn, user_id, params, body):
@@ -148,7 +161,8 @@ def h_login(conn, user_id, params, body):
     if not user or not verify_password(password, user["password_hash"]):
         raise ApiError(401, "อีเมลหรือรหัสผ่านไม่ถูกต้อง")
 
-    token = create_session(conn, user["user_id"])
+    account_store.try_(account_store.push_user, conn, user["user_id"])  # v63 บัญชีเก่าที่ยังไม่อยู่บน Supabase
+    token = create_session(conn, user["user_id"], _session_days(body))
     conn.commit()
     return {
         "token": token,
@@ -177,7 +191,7 @@ def h_reset(conn, user_id, params, body):
 
 def h_change_password(conn, user_id, params, body):
     _reset_call(password_reset.change_password, conn, user_id, body.get("current_password") or "", body.get("new_password") or "")
-    token = create_session(conn, user_id)  # เครื่องอื่นถูกออกจากระบบหมด เครื่องนี้ได้ token ใหม่
+    token = create_session(conn, user_id, REMEMBER_DAYS)  # เครื่องอื่นถูกออกจากระบบหมด เครื่องนี้ได้ token ใหม่
     conn.commit()
     return {"ok": True, "token": token, "message": "เปลี่ยนรหัสผ่านแล้ว"}
 
@@ -225,6 +239,7 @@ def h_update_me(conn, user_id, params, body):
         """,
         (*merged.values(), now_iso(), user_id),
     )
+    account_store.try_(account_store.push_user, conn, user_id)  # v63
     conn.commit()
     return row(conn.execute(
         "SELECT user_id, display_name, email, birth_date, gender, emergency_contact_name, emergency_contact_phone FROM users WHERE user_id = ?",
@@ -682,6 +697,7 @@ def h_get_research_consent(conn, user_id, params, body):
 
 def h_set_research_consent(conn, user_id, params, body):
     out = _apply_research_consent(conn, user_id, body)
+    account_store.try_(account_store.push_user, conn, user_id)  # v63
     conn.commit()
     return out
 

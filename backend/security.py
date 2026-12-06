@@ -8,6 +8,8 @@ from datetime import datetime, timedelta, timezone
 
 PBKDF2_ITERATIONS = 200_000
 SESSION_LIFETIME_DAYS = 7
+REMEMBER_DAYS = 30  # v63 ติ๊ก "จดจำฉันไว้"
+SHORT_DAYS = 1  # v63 ไม่ติ๊ก
 
 
 def hash_password(password: str) -> str:
@@ -29,21 +31,27 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def create_session(conn, user_id: str) -> str:
+def create_session(conn, user_id: str, days: int | None = None) -> str:
+    """v63 เก็บแค่ hash ของ token (ทั้งในไฟล์ .db และ Supabase) คืน token จริงให้หน้าเว็บเก็บไว้
+    days: อายุการล็อกอิน (ติ๊ก "จดจำฉันไว้" = REMEMBER_DAYS, ไม่ติ๊ก = SHORT_DAYS)"""
+    from . import account_store
     token = secrets.token_urlsafe(32)
     created = datetime.now(timezone.utc)
-    expires = created + timedelta(days=SESSION_LIFETIME_DAYS)
+    expires = created + timedelta(days=days or SESSION_LIFETIME_DAYS)
+    th = account_store.token_hash(token)
     conn.execute(
         "INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-        (token, user_id, created.isoformat(), expires.isoformat()),
+        (th, user_id, created.isoformat(), expires.isoformat()),
     )
+    account_store.try_(account_store.push_session, user_id, th, created.isoformat(), expires.isoformat())
     return token
 
 
 def get_user_id_from_token(conn, token: str) -> str | None:
     if not token:
         return None
-    row = conn.execute("SELECT user_id, expires_at FROM sessions WHERE token = ?", (token,)).fetchone()
+    from . import account_store
+    row = conn.execute("SELECT user_id, expires_at FROM sessions WHERE token = ?", (account_store.token_hash(token),)).fetchone()
     if not row:
         return None
     expires_at = datetime.fromisoformat(row["expires_at"])

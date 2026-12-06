@@ -1,0 +1,52 @@
+-- ใจดี v63: เก็บบัญชีผู้ใช้ถาวรบน Supabase (บัญชีไม่หายตอน Render deploy / หลับแล้วตื่น)
+-- วิธีใช้: Supabase -> SQL Editor -> New query -> วางทั้งไฟล์นี้ -> Run (ทำครั้งเดียว รันซ้ำได้ไม่พัง)
+-- ชื่อคอลัมน์ต้องตรงกับ backend/account_store.py (USER_COLS) ถ้าแก้ฝั่งใดฝั่งหนึ่ง ต้องแก้อีกฝั่งด้วย
+-- เวลาเก็บเป็นข้อความรูปแบบ ISO เหมือนในไฟล์ .db ของแอป
+
+create table if not exists app_users (
+  user_id text primary key,
+  display_name text not null,
+  email text not null,
+  password_hash text not null,          -- PBKDF2 (salt$hash) ไม่ใช่รหัสผ่านจริง
+  birth_date text,
+  gender text not null default 'prefer_not_to_say',
+  emergency_contact_name text,
+  emergency_contact_phone text,
+  is_active int not null default 1,
+  is_anonymous int not null default 0,
+  created_at text not null,
+  updated_at text not null,
+  deleted_at text,
+  research_consent int not null default 0,
+  age_band text,
+  guardian_ack int not null default 0,
+  must_change_password int not null default 0
+);
+
+-- 1 อีเมล = 1 บัญชี (ไม่สนตัวพิมพ์เล็กใหญ่)
+create unique index if not exists app_users_email_unique on app_users (lower(email));
+
+-- การล็อกอินที่ยังค้างอยู่ (เก็บแค่ hash ของ token)
+create table if not exists app_sessions (
+  token_hash text primary key,
+  user_id text not null references app_users(user_id) on delete cascade,
+  created_at text not null,
+  expires_at text not null
+);
+create index if not exists app_sessions_user on app_sessions (user_id);
+
+-- ลิงก์ตั้งรหัสผ่านใหม่ (เก็บแค่ hash ของ token ใช้ได้ครั้งเดียว 30 นาที)
+create table if not exists app_password_resets (
+  token_hash text primary key,
+  user_id text not null references app_users(user_id) on delete cascade,
+  created_at text not null,
+  expires_at text not null,
+  used_at text
+);
+create index if not exists app_password_resets_user on app_password_resets (user_id);
+
+-- เปิด Row Level Security และไม่สร้าง policy = คนทั่วไปอ่าน/เขียนไม่ได้เลย
+-- เข้าถึงได้เฉพาะเซิร์ฟเวอร์ (service_role key) กับเจ้าของบัญชี Supabase
+alter table app_users enable row level security;
+alter table app_sessions enable row level security;
+alter table app_password_resets enable row level security;

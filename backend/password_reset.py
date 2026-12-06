@@ -26,6 +26,7 @@ import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
+from . import account_store
 from .security import hash_password, now_iso, verify_password
 
 RESET_MINUTES = 30
@@ -84,7 +85,16 @@ def _set_password(conn, user_id: str, password: str, must_change: bool) -> None:
     conn.execute("UPDATE users SET password_hash = ?, must_change_password = ?, updated_at = ? WHERE user_id = ?",
                  (hash_password(password), int(must_change), now_iso(), user_id))
     conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
-    conn.execute("UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL", (now_iso(), user_id))
+    ts = now_iso()
+    conn.execute("UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL", (ts, user_id))
+    try:  # v63 รหัสใหม่ต้องถึง Supabase ด้วย ไม่อย่างนั้นรีสตาร์ตแล้วรหัสเก่าจะกลับมา -> ยกเลิกทั้งหมด
+        account_store.push_user(conn, user_id)
+        account_store.drop_sessions(user_id)
+        account_store.mark_resets_used(user_id, ts)
+    except account_store.StoreError as err:
+        conn.rollback()
+        print(f"⚠️ เปลี่ยนรหัสผ่านไม่สำเร็จ บันทึกไป Supabase ไม่ได้: {err.status} {err.message[:120]}")
+        raise ResetError(503, "ระบบบันทึกรหัสผ่านขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้ง") from None
 
 
 # ---------------------------------------------------------------------
@@ -132,10 +142,15 @@ def request_reset(conn, email: str, send=None) -> dict:
         return out
     token = secrets.token_urlsafe(32)
     expires = datetime.now(timezone.utc) + timedelta(minutes=RESET_MINUTES)
-    conn.execute("UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL", (now_iso(), user["user_id"]))
+    ts = now_iso()
+    conn.execute("UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL", (ts, user["user_id"]))
     conn.execute("INSERT INTO password_resets (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-                 (_hash(token), user["user_id"], now_iso(), expires.isoformat()))
+                 (_hash(token), user["user_id"], ts, expires.isoformat()))
     conn.commit()
+    # v63 ให้ลิงก์ยังใช้ได้แม้เซิร์ฟเวอร์รีสตาร์ตก่อนผู้ใช้กด (ไม่บังคับ ส่งไม่ได้ก็ยังส่งอีเมลตามปกติ)
+    if account_store.try_(account_store.push_user, conn, user["user_id"]):
+        account_store.try_(account_store.mark_resets_used, user["user_id"], ts)
+        account_store.try_(account_store.push_reset, user["user_id"], _hash(token), ts, expires.isoformat())
     link = f"{base_url() or 'http://localhost:4000'}/?reset={token}"
     if send is not None:
         send(email, user["display_name"], link)

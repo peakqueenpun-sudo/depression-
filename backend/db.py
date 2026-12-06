@@ -282,5 +282,7 @@ def init_db() -> None:
                 OPTIONS_SEED,
             )
         conn.commit()
+        from . import account_store  # v63 ดึงบัญชีที่เก็บถาวรบน Supabase กลับมา (ไฟล์ .db ถูกล้างตอน deploy/รีสตาร์ต)
+        account_store.restore(conn)
     finally:
         conn.close()

@@ -317,9 +317,13 @@ function renderLogin() {
       <div class="card">
         <h1>เข้าสู่ระบบ</h1>
         <p class="subtitle">ยินดีต้อนรับกลับมา</p>
-        <form id="login-form">
-          <div class="field"><label>อีเมล</label><input type="email" name="email" required /></div>
-          <div class="field"><label>รหัสผ่าน</label><input type="password" name="password" required /></div>
+        <form id="login-form" method="post" action="#">
+          <div class="field"><label for="login-email">อีเมล</label><input id="login-email" type="email" name="email" required autocomplete="username" inputmode="email" /></div>
+          <div class="field"><label for="login-password">รหัสผ่าน</label><input id="login-password" type="password" name="password" required autocomplete="current-password" /></div>
+          <div class="field field-checkbox">
+            <input type="checkbox" name="remember" id="login-remember" checked />
+            <label for="login-remember" style="margin:0">จดจำฉันไว้ (ไม่ต้องเข้าสู่ระบบใหม่ 30 วัน) ไม่ควรติ๊กถ้าใช้เครื่องร่วมกับคนอื่น</label>
+          </div>
           <p class="error-text" id="form-error" hidden></p>
           <button class="btn btn-block" type="submit">เข้าสู่ระบบ</button>
         </form>
@@ -335,7 +339,7 @@ function renderLogin() {
     const errorEl = app.querySelector("#form-error");
     errorEl.hidden = true;
     try {
-      const data = await api("POST", "/auth/login", { email: form.get("email"), password: form.get("password") });
+      const data = await api("POST", "/auth/login", { email: form.get("email"), password: form.get("password"), remember: form.get("remember") === "on" });
       setAuth(data.token, data.user);
       if (state.research) await api("PUT", "/research/consent", state.research).catch(() => {});
       await afterAuth();
@@ -468,7 +472,7 @@ function renderRegister() {
       <div class="card">
         <h1>สมัครสมาชิก</h1>
         <p class="subtitle">กรอกข้อมูลส่วนตัวเบื้องต้น เพื่อเริ่มดูแลสุขภาพใจไปด้วยกัน</p>
-        <form id="register-form">
+        <form id="register-form" method="post" action="#">
           <div class="field"><label>ชื่อ / ชื่อเล่นที่ใช้แสดงในแอป</label><input name="display_name" required /></div>
           <div class="field"><label>วันเกิด</label><input type="date" name="birth_date" /></div>
           <div class="field">
@@ -480,8 +484,8 @@ function renderRegister() {
               <option value="prefer_not_to_say" selected>ไม่ต้องการระบุ</option>
             </select>
           </div>
-          <div class="field"><label>อีเมล</label><input type="email" name="email" required /></div>
-          <div class="field"><label>รหัสผ่าน (อย่างน้อย 8 ตัวอักษร)</label><input type="password" name="password" minlength="8" required /></div>
+          <div class="field"><label for="reg-email">อีเมล (1 อีเมลสมัครได้ 1 บัญชี)</label><input id="reg-email" type="email" name="email" required autocomplete="username" inputmode="email" /></div>
+          <div class="field"><label for="reg-password">รหัสผ่าน (อย่างน้อย 8 ตัวอักษร)</label><input id="reg-password" type="password" name="password" minlength="8" required autocomplete="new-password" /></div>
           <div class="field field-checkbox">
             <input type="checkbox" name="consent" id="consent" />
             <label for="consent" style="margin:0">ฉันยินยอมให้แอปเก็บและใช้ข้อมูลส่วนตัวและผลการประเมินของฉัน เพื่อวิเคราะห์และให้คำแนะนำด้านสุขภาพใจ</label>
