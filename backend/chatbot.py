@@ -45,7 +45,7 @@ LAYOUT_LIMITS = {
     "one_long": (1, MAX_LONG_CHARS),
 }
 # เลขเวอร์ชันของแชทบอท ใช้ตรวจว่าเครื่องเรารันโค้ดชุดล่าสุดจริง (ขึ้นในเทอร์มินัลตอนเปิดเซิร์ฟเวอร์ และใน /api/health)
-CHATBOT_BUILD = "v101-issues"
+CHATBOT_BUILD = "v102-issues"
 
 # ---------------------------------------------------------------------
 # คลังความรู้ต่อหัวข้อ
@@ -1355,6 +1355,16 @@ CHECK_IN_AFTER_OTHER_FIRST = ("ระหว่างรอความช่ว�
 CRISIS_THANKS_LINE = "ถ้าความรู้สึกแบบเมื่อกี้กลับมาอีก โทร 1323 ได้ตลอด 24 ชั่วโมง หรือกลับมาคุยกับผมได้เสมอนะครับ"
 
 
+# v102 คนใกล้ตัวเสียชีวิตจากการฆ่าตัวตาย (ผู้ใช้เป็นผู้สูญเสีย): ระดับ/เบอร์/กล่องความปลอดภัยเหมือนเดิมทุกอย่าง
+#      เปลี่ยนแค่กล่องแรกให้รับรู้การสูญเสียและบอกว่าไม่ใช่ความผิดของผู้ใช้ (ยังขึ้นต้นด้วยประโยคเดิม ระบบหลังวิกฤตจึงจำได้เหมือนเดิม)
+SUICIDE_LOSS_RE = re.compile(r"(เพื่อน|พี่|น้อง|แม่|พ่อ|ญาติ|ลูก|แฟน|ครู|รุ่นพี่|รุ่นน้อง|ลุง|ป้า|น้า|อา|ปู่|ย่า|ตา|ยาย|คนรู้จัก|สามี|ภรรยา)"
+                             r"\S{0,20}((?<!จะ)(?<!อยาก)(?<!คิด)(ฆ่าตัวตาย|ผูกคอตาย|ผูกคอ|กระโดดตึกตาย|กระโดดตึก)(ไป)?(แล้ว|เมื่อ|ตั้งแต่|ตอน)|"
+                             r"(เสียชีวิต|จากไป|ตาย)(ไป)?\S{0,6}(เพราะ|จาก|ด้วย)(การ)?(ฆ่าตัวตาย|ผูกคอ|กระโดดตึก))")
+SUICIDE_SURVIVED_RE = re.compile(r"พยายาม|เกือบ|ไม่สำเร็จ|รอด|ช่วยไว้ทัน|ยังอยู่|ยังไม่ตาย")
+SUICIDE_LOSS_FIRST = ("ผมได้ยินสิ่งที่คุณพูดนะครับ เสียใจด้วยจริงๆ ที่ต้องเสียเขาไปแบบนี้ "
+                      "สิ่งที่เกิดขึ้นไม่ใช่ความผิดของคุณเลย")
+
+
 def safety_reply(kind: str, used_text: str = "", minor: bool = True, context: str = "self") -> list[str]:
     """ข้อความตายตัวของ guardrail แต่ละแบบ (ไม่ส่งให้ AI แต่ง)"""
     if kind == "imminent":
@@ -2023,6 +2033,8 @@ def _build_reply(history: list[dict], sentiment: str, used_replies: set | None =
                 prev_ai.append(m["content"])
             if IMMINENT_OTHER_REPLY[0] in prev_ai:
                 parts = [CHECK_IN_AFTER_OTHER_FIRST] + parts[1:]
+        if kind == "crisis" and parts and parts[0] == CRISIS_REPLY[0] and SUICIDE_LOSS_RE.search(last) and not SUICIDE_SURVIVED_RE.search(last):
+            parts = [SUICIDE_LOSS_FIRST] + parts[1:]  # v102
         return {"reply_parts": parts, "reply_text": "", "topic": None,
                 "intent": intent, "is_crisis": True}
 
@@ -2045,7 +2057,7 @@ def _build_reply(history: list[dict], sentiment: str, used_replies: set | None =
     # เจตนาพิเศษ: ทักทาย / ขอบคุณ / ตอบสั้นไม่รู้จะพูดอะไร (ข้อความสั้น และไม่ได้ขอคำแนะนำ)
     if not advice and short:
         if any(w in last_l for w in THANKS_WORDS):
-            recent_ai = " ".join(m["content"] for m in history[-6:] if m["sender"] == "ai")
+            recent_ai = " ".join(m["content"] for m in history[-10:] if m["sender"] == "ai")  # v102 กล่องคำตอบเก็บแยกข้อความ -> มองย้อนให้พอ
             _after_crisis = "1323" in recent_ai and ("ผมได้ยินสิ่งที่คุณพูด" in recent_ai or "ขอบคุณที่กล้าบอกผม" in recent_ai
                                                      or IMMINENT_REPLY[0] in recent_ai)
             if _bye:  # v71 ขอบคุณ + ลา -> ลา ไม่ถามความรู้สึกต่อ / v97 หลังวิกฤต -> ย้ำทางช่วยเบาๆ ด้วย
