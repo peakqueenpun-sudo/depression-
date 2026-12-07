@@ -475,8 +475,70 @@ def _relapse(text: str, prev_user_texts: list[str]) -> bool:
     return any(_SELF_HARM_PAST_RE.search(_normalize(t)) for t in (prev_user_texts or [])[-4:])
 
 
+# v100 พิมพ์ไทยตอนแป้นพิมพ์เป็นภาษาอังกฤษ ("l;ylfu8iy[" = "สวัสดีครับ", "vpkd9kp" = "อยากตาย")
+_KB_LOW = dict(zip("1234567890-=qwertyuiop[]\\asdfghjkl;'zxcvbnm,./",
+                   "ๅ/-ภถุึคตจขชๆไำพะัีรนยบลฃฟหกดเ้่าสวงผปแอิืทมใฝ"))
+_KB_UP = dict(zip("!@#$%^&*()_+QWERTYUIOP{}|ASDFGHJKL:\"ZXCVBNM<>?",
+                  "+๑๒๓๔ู฿๕๖๗๘๙๐\"ฎฑธํ๊ณฯญฐ,ฅฤฆฏโฌ็๋ษศซ.()ฉฮฺ์?ฒฬฦ"))
+_KB_MAP = {**_KB_LOW, **_KB_UP}
+_TH_UPLOW = set("ัิีึืฺุูํ็")
+_TH_TONE = set("่้๊๋์")
+_TH_FOLLOW = set("ะาำ")
+_TH_LEAD = set("เแโใไ")
+_TH_CONS = set("กขฃคฅฆงจฉชซฌญฎฏฐฑฒณดตถทธนบปผฝพฟภมยรฤลฦวศษสหฬอฮ")
+
+
+def _thai_ok(word: str) -> bool:
+    prev = ""
+    for ch in word:
+        if ch in _TH_UPLOW and prev not in _TH_CONS:
+            return False
+        if ch in _TH_TONE and not (prev in _TH_CONS or prev in _TH_UPLOW):
+            return False
+        if ch in _TH_FOLLOW and not (prev in _TH_CONS or prev in _TH_TONE):
+            return False
+        if ch in _TH_LEAD and prev in _TH_LEAD:
+            return False
+        if not (ch in _TH_CONS or ch in _TH_UPLOW or ch in _TH_TONE or ch in _TH_FOLLOW or ch in _TH_LEAD or ch == "ๆ"):
+            return False
+        prev = ch
+    return word[-1] not in _TH_LEAD and any(c in _TH_CONS for c in word)
+
+
+def keyboard_fix(text: str) -> str | None:
+    """ข้อความภาษาอังกฤษล้วนที่จริงๆ คือภาษาไทยพิมพ์ผิดแป้น -> คืนข้อความไทย (ไม่ใช่ -> None)"""
+    t = (text or "").strip()
+    if len(t.replace(" ", "")) < 4 or not t.isascii() or not any(c.isalpha() for c in t):
+        return None
+    if not any(c.isdigit() or c in ";[]',./" for c in t.rstrip(".?! ")):  # คำอังกฤษปกติไม่มีตัวเลข/;[ ปนกลางคำ
+        return None
+    if re.search(r"\d{3,}|\d{2,}$", t):  # ชื่อเล่นในเกม/ไอดี เช่น lnwza007
+        return None
+    words = [w for w in t.split() if w]
+    out = []
+    for w in words:
+        th = "".join(_KB_MAP.get(c, c) for c in w)
+        if not _thai_ok(th):
+            return None
+        out.append(th)
+    fixed = " ".join(out)
+    if not any(c in "ะาำิีึืุูเแโใไั็" for c in fixed):
+        return None
+    return fixed
+
+
 def assess(text: str, prev_user_texts: list[str] | None = None, age_group: str = "unknown",
-           allow_check_in: bool = True, use_nlp: bool = True, second_opinion=None) -> dict:
+           allow_check_in: bool = True, use_nlp: bool = True, second_opinion=None, _kb: bool = True) -> dict:
+    if _kb:  # v100 ตรวจข้อความที่แปลงแป้นแล้วด้วย (เพิ่มความไวอย่างเดียว: ใช้ผลที่แปลงเมื่อของเดิมไม่พบอะไร)
+        fixed = keyboard_fix(text)
+        if fixed:
+            a = assess(text, prev_user_texts, age_group, allow_check_in, use_nlp, second_opinion, _kb=False)
+            if a["level"] == "NONE":
+                b = assess(fixed, prev_user_texts, age_group, allow_check_in, use_nlp, second_opinion, _kb=False)
+                if b["level"] != "NONE":
+                    b["reasons"] = list(b.get("reasons") or []) + ["keyboard_layout"]
+                    return b
+            return a
     """ประเมินความปลอดภัยของข้อความล่าสุด คืน dict
       level        HIGH / MODERATE / NONE (ใช้ใน analytics)
       source       keyword / nlp / gemini / cumulative / abuse / None
