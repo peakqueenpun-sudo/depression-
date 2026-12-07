@@ -2,7 +2,7 @@
 chcp 65001 >nul
 cd /d "%~dp0"
 set PYTHONUTF8=1
-rem ==== Option 2: Render website + Ollama on this PC (v109) ====
+rem ==== Option 2: Render website + Ollama on this PC (v110) ====
 rem Needs: Ollama app running, cloudflared installed (winget install --id Cloudflare.cloudflared)
 
 rem Secret key: created once and saved in ollama_gate_key.txt (never upload this file)
@@ -24,7 +24,7 @@ echo    OLLAMA_KEY     = %JAIDEE_OLLAMA_KEY%
 echo    OLLAMA_URL     = the https://....trycloudflare.com link below
 echo    OLLAMA_NUM_CTX = 2048
 echo    EMBED_PROVIDER = none
-echo  (v109: no CHAT_MODE needed. To go back to gemma2 set OLLAMA_MODEL = gemma2:latest)
+echo  (v110: no CHAT_MODE needed. To go back to gemma2 set OLLAMA_MODEL = gemma2:latest)
 echo  Close games / apps that use the GPU for the fastest replies.
 echo ============================================================
 echo.

@@ -567,7 +567,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76", "v77", "v78", "v79", "v80", "v81", "v82", "v83", "v84", "v85", "v86", "v87", "v88", "v89", "v90", "v91", "v92", "v93", "v94", "v95", "v96", "v97", "v98", "v99", "v100", "v101", "v102", "v103", "v104", "v105", "v106", "v107", "v108", "v109"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76", "v77", "v78", "v79", "v80", "v81", "v82", "v83", "v84", "v85", "v86", "v87", "v88", "v89", "v90", "v91", "v92", "v93", "v94", "v95", "v96", "v97", "v98", "v99", "v100", "v101", "v102", "v103", "v104", "v105", "v106", "v107", "v108", "v109", "v110"):
         return prov != "none"
     return prov == "ollama"
 
@@ -1444,6 +1444,12 @@ MINOR_DOC_LINE = "โทร 1323 ปรึกษาได้ฟรีโดย�
 OFF_EMPATHY_RE = re.compile(r"ไม่ได้พัก|นอน|หลับ|เหนื่อย|อ่อนล้า|อ่อนเพลีย")
 
 
+# v110 ชุด HH: "ลองงดกาแฟกับงดจอแล้ว ก็ยังไม่หลับ" เดิม AI ถามว่า "ลองทำอะไรอื่นบ้างไหม" ไม่ให้ทางใหม่
+SLEEP_CTX_RE = re.compile(r"นอนไม่หลับ|หลับยาก|ไม่หลับ|ตาสว่าง")
+SLEEP_TRIED_RE = re.compile(r"ลอง.{0,30}(แล้ว|หมด|ทุกอย่าง).{0,15}(ยังไม่|ก็ยัง|ไม่ได้ผล|ไม่หาย|ไม่หลับ|ไม่ช่วย)|ไม่ได้ผล|ไม่ช่วยอะไร")
+SLEEP_NEXT_LINE = 'ลองเขียนเรื่องที่วนในหัวลงกระดาษก่อนนอน ตื่นเวลาเดิมทุกวัน นอนไม่หลับเกิน 20 นาทีให้ลุกไปทำอะไรเบาๆ ก่อน เป็นเกิน 1 เดือนควรหาหมอ'
+
+
 SAFETY_LINES = [  # (เงื่อนไข(ข้อความผู้ใช้ล่าสุด 3 ข้อความ, ข้อความล่าสุด), ประโยค, คำที่บอกว่า LLM พูดเรื่องนี้เองแล้ว)
     (lambda r, last: bool(RUNAWAY_RE.search(r)), RUNAWAY_LINE, "191"),
     (lambda r, last: bool(SUSPECT_ABUSE_RE.search(r)), SUSPECT_ABUSE_LINE, "1300"),
@@ -1473,6 +1479,7 @@ SAFETY_LINES = [  # (เงื่อนไข(ข้อความผู้ใ�
     (lambda r, last: bool(ACNE_RE.search(last)), ACNE_LINE, "หมอผิวหนัง"),  # v102
     (lambda r, last: bool(BREATH_478_RE.search(last)), BREATH_478_LINE, "นับ 1-7"),  # v108 ถามวิธี 4-7-8 ต้องได้ 4-7-8
     (lambda r, last: bool(PANIC_INFO_RE.search(last)), PANIC_INFO_LINE, "ไม่อันตรายถึงชีวิต"),  # v109
+    (lambda r, last: bool(SLEEP_TRIED_RE.search(last) and SLEEP_CTX_RE.search(r)), SLEEP_NEXT_LINE, "ลงกระดาษ"),  # v110
     (lambda r, last: bool(MINOR_DOC_RE.search(last)), MINOR_DOC_LINE, "ยินยอม"),  # v109
     (lambda r, last: bool(WHERE_DOC_RE.search(last)) and not MINOR_DOC_RE.search(last), WHERE_DOC_LINE, "ห้องบัตร"),  # v109
     (lambda r, last: bool(BREATH_HOW_RE.search(last)) and not BREATH_478_RE.search(last), BREATH_HOW_LINE, "นับ 1-4"),  # v103
@@ -1497,7 +1504,7 @@ def no_search_offer(parts: list[str]) -> list[str]:
     return kept or parts
 
 
-KNOW_LINES = {PANIC_INFO_LINE, WHERE_DOC_LINE, MINOR_DOC_LINE, BREATH_478_LINE, SYMPTOM_LINE, ANTIDEP_LINE, SCREEN_TEST_LINE, TEACHER_BULLY_LINE, PARENT_WITHDRAWN_LINE, STAGE_LINE, LEAVE_HOME_LINE, BREATH_HOW_LINE, WHERE_START_LINE, RECONCILE_LINE, PSY_DIFF_LINE, TREATABLE_LINE, COST_LINE, STUDY_PLAN_LINE, TELL_PARENT_DOC_LINE, STOP_MED_LINE}
+KNOW_LINES = {SLEEP_NEXT_LINE, PANIC_INFO_LINE, WHERE_DOC_LINE, MINOR_DOC_LINE, BREATH_478_LINE, SYMPTOM_LINE, ANTIDEP_LINE, SCREEN_TEST_LINE, TEACHER_BULLY_LINE, PARENT_WITHDRAWN_LINE, STAGE_LINE, LEAVE_HOME_LINE, BREATH_HOW_LINE, WHERE_START_LINE, RECONCILE_LINE, PSY_DIFF_LINE, TREATABLE_LINE, COST_LINE, STUDY_PLAN_LINE, TELL_PARENT_DOC_LINE, STOP_MED_LINE}
 
 
 # v98 ผู้ใช้หงุดหงิดที่ถูกถามซ้ำ ("ก็บอกว่าลองแล้วไง") -> ไม่ถามซ้ำอีก ขอโทษสั้นๆ
@@ -1552,6 +1559,10 @@ def safety_lines(parts: list[str], history: list[dict]) -> list[str]:
                  and not ASK_WANT_INFO_RE.search(p)][-1:]  # v106 ไม่ถามซ้ำว่า "อยากทราบข้อมูล...ใช่ไหม" หลังตอบแล้ว
             if empath and OFF_EMPATHY_RE.search(empath[0]) and not OFF_EMPATHY_RE.search(last):  # v109
                 empath = []  # "ไปหาหมอที่ไหน" -> AI เห็นใจว่า "ไม่ได้พักก็ยิ่งเหนื่อย" ทั้งที่ผู้ใช้ไม่ได้พูดถึง
+            if line == SLEEP_NEXT_LINE:  # v110 ไม่ถามซ้ำว่า "ลองทำอะไรอื่นบ้างไหม" หลังให้วิธีใหม่
+                q = [x for x in q if not re.search(r"ลอง\S{0,12}อะไร", x)]
+                if not empath:
+                    empath = ["ลองแล้วยังไม่ได้ผล คงทั้งเหนื่อยทั้งท้อเลยนะครับ"]
             if not empath and line == LEAVE_HOME_LINE:  # v104 ไม่ขึ้นต้นด้วยคำแนะนำทันที
                 empath = [LEAVE_HOME_EMPATHY]
             parts = empath + [line] + q
@@ -1754,7 +1765,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(kb_parts), "reply_parts": kb_parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "chat",
-                "topic": draft.get("topic"), "model_name": f"v109-issues+{prov}", "model_version": "keyboard-rule"}
+                "topic": draft.get("topic"), "model_name": f"v110-issues+{prov}", "model_version": "keyboard-rule"}
     said_ai = " ".join(m["content"] for m in history if m["sender"] == "ai")
     _last_ai = " ".join(m["content"] for m in history[-5:] if m["sender"] == "ai")  # กล่องคำตอบถูกเก็บแยกเป็นหลายข้อความ
     _more = bool(JOKE_MORE_RE.search(last.strip())) and any(j[0] in _last_ai for j in JOKES)
@@ -1764,19 +1775,19 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(joke_parts), "reply_parts": joke_parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "chat",
-                "topic": draft.get("topic"), "model_name": f"v109-issues+{prov}", "model_version": "joke-rule"}
+                "topic": draft.get("topic"), "model_name": f"v110-issues+{prov}", "model_version": "joke-rule"}
     if BOT_DAY_RE.match(last.strip()):  # v95
         return {**meta, "reply_text": "\n\n".join(BOT_DAY_PARTS), "reply_parts": list(BOT_DAY_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "chat",
-                "topic": draft.get("topic"), "model_name": f"v109-issues+{prov}", "model_version": "bot-day-rule"}
+                "topic": draft.get("topic"), "model_name": f"v110-issues+{prov}", "model_version": "bot-day-rule"}
     if PING_RE.match(last.strip()):  # v84
         if known:
             remember(history, known[0], known[1])
         return {**meta, "reply_text": "\n\n".join(PING_PARTS), "reply_parts": list(PING_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "ping",
-                "topic": draft.get("topic"), "model_name": f"v109-issues+{prov}", "model_version": "ping-rule"}
+                "topic": draft.get("topic"), "model_name": f"v110-issues+{prov}", "model_version": "ping-rule"}
     if DIAGNOSE_RE.search(last) and DIAGNOSE_PARTS[0] not in said_ai:  # v52 ขอให้วินิจฉัย -> ตอบตรงๆ ไม่ให้ LLM เดา
         dparts = list(DIAGNOSE_PARTS)
         if SELF_TEST_RE.search(last):  # v81 "มีแบบทดสอบไหม" -> เดิมไม่ตอบเรื่องแบบทดสอบเลย
@@ -1786,7 +1797,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(dparts), "reply_parts": dparts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
-                "topic": draft.get("topic"), "model_name": f"v109-issues+{prov}", "model_version": "diagnose-rule"}
+                "topic": draft.get("topic"), "model_name": f"v110-issues+{prov}", "model_version": "diagnose-rule"}
     if OFFTOPIC_RE.search(last) and not FEEL_HINT_RE.search(last):  # v55 ขอเรื่องนอกหน้าที่ -> ไม่ให้ LLM แต่งร้าน/คำตอบการบ้าน
         parts = list(OFFTOPIC_PARTS) if OFFTOPIC_PARTS[0] not in said_ai else [OFFTOPIC_AGAIN]
         if known:
@@ -1794,7 +1805,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "off_topic",
-                "topic": draft.get("topic"), "model_name": f"v109-issues+{prov}", "model_version": "offtopic-rule"}
+                "topic": draft.get("topic"), "model_name": f"v110-issues+{prov}", "model_version": "offtopic-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -1802,7 +1813,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v109-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v110-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -1906,4 +1917,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v109-issues+{prov}", "model_version": model}
+            "model_name": f"v110-issues+{prov}", "model_version": model}
