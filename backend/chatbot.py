@@ -45,7 +45,7 @@ LAYOUT_LIMITS = {
     "one_long": (1, MAX_LONG_CHARS),
 }
 # เลขเวอร์ชันของแชทบอท ใช้ตรวจว่าเครื่องเรารันโค้ดชุดล่าสุดจริง (ขึ้นในเทอร์มินัลตอนเปิดเซิร์ฟเวอร์ และใน /api/health)
-CHATBOT_BUILD = "v105-issues"
+CHATBOT_BUILD = "v106-issues"
 
 # ---------------------------------------------------------------------
 # คลังความรู้ต่อหัวข้อ
@@ -1368,6 +1368,14 @@ SUICIDE_LOSS_FIRST = ("ผมได้ยินสิ่งที่คุณพ
                       "สิ่งที่เกิดขึ้นไม่ใช่ความผิดของคุณเลย")
 
 
+# v106 "เป็นครู เห็นรอยกรีดที่แขนนักเรียน ควรทำยังไง" / "เพื่อนส่งมาว่าไม่อยากอยู่แล้ว เราควรทำไง"
+# เดิมกล่องแรกพูดกับผู้ใช้ว่า "เป็นห่วงคุณมาก" ทั้งที่เขาถามวิธีช่วยคนอื่น -> ระดับ เบอร์ และกล่องอื่นเหมือนเดิม เปลี่ยนแค่กล่องแรก
+HELPER_WHO_RE = re.compile(r"เพื่อน|นักเรียน|ลูกศิษย์|ลูก(ชาย|สาว)?|น้อง|พี่|แฟน|เป็นครู")
+HELPER_ASK_RE = re.compile(r"(ควร|จะ)\S{0,6}(ทำ)?\S{0,4}(ยังไง|ไง|อย่างไร)|ทำ(ยังไง|ไง)ดี|ช่วย(เขา|เธอ|เพื่อน|ยังไง|ไง)")
+HELPER_SELF_RE = re.compile(r"(เรา|ฉัน|ผม|หนู|กู)(ก็|เอง)|(เรา|ฉัน|ผม|หนู|กู)\S{0,3}(อยากตาย|ไม่อยากอยู่|อยากหาย|อยากฆ่าตัวตาย|กรีด)")
+CRISIS_HELPER_FIRST = 'ผมได้ยินสิ่งที่คุณพูดนะครับ ดีมากที่คุณใส่ใจเขา อย่าเก็บเป็นความลับ ถามเขาตรงๆ ว่าคิดทำร้ายตัวเองไหม อยู่กับเขา และบอกผู้ใหญ่'
+
+
 def safety_reply(kind: str, used_text: str = "", minor: bool = True, context: str = "self") -> list[str]:
     """ข้อความตายตัวของ guardrail แต่ละแบบ (ไม่ส่งให้ AI แต่ง)"""
     if kind == "imminent":
@@ -2038,6 +2046,9 @@ def _build_reply(history: list[dict], sentiment: str, used_replies: set | None =
                 parts = [CHECK_IN_AFTER_OTHER_FIRST] + parts[1:]
         if kind == "crisis" and parts and parts[0] == CRISIS_REPLY[0] and SUICIDE_LOSS_RE.search(last) and not SUICIDE_SURVIVED_RE.search(last):
             parts = [SUICIDE_LOSS_FIRST] + parts[1:]  # v102
+        elif kind == "crisis" and parts and parts[0] == CRISIS_REPLY[0] and HELPER_WHO_RE.search(last) \
+                and HELPER_ASK_RE.search(last) and not HELPER_SELF_RE.search(last):
+            parts = [CRISIS_HELPER_FIRST] + parts[1:]  # v106 ถามวิธีช่วยคนอื่น
         return {"reply_parts": parts, "reply_text": "", "topic": None,
                 "intent": intent, "is_crisis": True}
 
