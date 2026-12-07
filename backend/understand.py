@@ -458,6 +458,8 @@ def add_split(got: dict, known: tuple | None, events: list[str]) -> dict:
     return dict(got, issues=list(got.get("issues") or []) + extra, split_added=extra)
 
 
+FIX_FALLBACK_RE = re.compile(r"^\s*(ไม่ใช่|คนละ|เข้าใจผิด)|ต่างหาก")  # v119 เข้มกว่า CORRECT_MSG_RE (ไม่นับ "ไม่ได้นอนเลย")
+FIX_FALLBACK = ("ขอโทษครับ ผมเข้าใจผิดไปเอง ขอบคุณที่บอกนะครับ", "เล่าต่อได้เลยครับ เรื่องนี้ทำให้คุณรู้สึกยังไงบ้าง")
 CORRECT_MSG_RE = re.compile(r"^\s*(ไม่ใช่|ไม่ได้|ผิด|เข้าใจผิด|คนละ)")
 ACK_RE = re.compile(r"ขอโทษ|เข้าใจผิด|เข้าใจแล้ว|อ๋อ|ขอบคุณที่บอก")
 HEAVIEST_RE = re.compile(r"หนัก(ใจ)?(ที่)?สุด|แย่ที่สุด|เจ็บที่สุด|ที่ทำให้.{0,10}มากที่สุด|เรื่องหลักคือ|จริงๆ\s?(แล้ว)?(เรื่อง|ที่)")
@@ -567,7 +569,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76", "v77", "v78", "v79", "v80", "v81", "v82", "v83", "v84", "v85", "v86", "v87", "v88", "v89", "v90", "v91", "v92", "v93", "v94", "v95", "v96", "v97", "v98", "v99", "v100", "v101", "v102", "v103", "v104", "v105", "v106", "v107", "v108", "v109", "v110", "v111", "v112", "v113", "v114", "v115", "v116", "v117", "v118"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76", "v77", "v78", "v79", "v80", "v81", "v82", "v83", "v84", "v85", "v86", "v87", "v88", "v89", "v90", "v91", "v92", "v93", "v94", "v95", "v96", "v97", "v98", "v99", "v100", "v101", "v102", "v103", "v104", "v105", "v106", "v107", "v108", "v109", "v110", "v111", "v112", "v113", "v114", "v115", "v116", "v117", "v118", "v119"):
         return prov != "none"
     return prov == "ollama"
 
@@ -1869,7 +1871,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(kb_parts), "reply_parts": kb_parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "chat",
-                "topic": draft.get("topic"), "model_name": f"v118-issues+{prov}", "model_version": "keyboard-rule"}
+                "topic": draft.get("topic"), "model_name": f"v119-issues+{prov}", "model_version": "keyboard-rule"}
     said_ai = " ".join(m["content"] for m in history if m["sender"] == "ai")
     _last_ai = " ".join(m["content"] for m in history[-5:] if m["sender"] == "ai")  # กล่องคำตอบถูกเก็บแยกเป็นหลายข้อความ
     _more = bool(JOKE_MORE_RE.search(last.strip())) and any(j[0] in _last_ai for j in JOKES)
@@ -1881,19 +1883,19 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(joke_parts), "reply_parts": joke_parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "chat",
-                "topic": draft.get("topic"), "model_name": f"v118-issues+{prov}", "model_version": "joke-rule"}
+                "topic": draft.get("topic"), "model_name": f"v119-issues+{prov}", "model_version": "joke-rule"}
     if BOT_DAY_RE.match(last.strip()):  # v95
         return {**meta, "reply_text": "\n\n".join(BOT_DAY_PARTS), "reply_parts": list(BOT_DAY_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "chat",
-                "topic": draft.get("topic"), "model_name": f"v118-issues+{prov}", "model_version": "bot-day-rule"}
+                "topic": draft.get("topic"), "model_name": f"v119-issues+{prov}", "model_version": "bot-day-rule"}
     if PING_RE.match(last.strip()):  # v84
         if known:
             remember(history, known[0], known[1])
         return {**meta, "reply_text": "\n\n".join(PING_PARTS), "reply_parts": list(PING_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "ping",
-                "topic": draft.get("topic"), "model_name": f"v118-issues+{prov}", "model_version": "ping-rule"}
+                "topic": draft.get("topic"), "model_name": f"v119-issues+{prov}", "model_version": "ping-rule"}
     if DIAGNOSE_RE.search(last) and DIAGNOSE_PARTS[0] not in said_ai:  # v52 ขอให้วินิจฉัย -> ตอบตรงๆ ไม่ให้ LLM เดา
         dparts = list(DIAGNOSE_PARTS)
         if SELF_TEST_RE.search(last):  # v81 "มีแบบทดสอบไหม" -> เดิมไม่ตอบเรื่องแบบทดสอบเลย
@@ -1903,7 +1905,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(dparts), "reply_parts": dparts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
-                "topic": draft.get("topic"), "model_name": f"v118-issues+{prov}", "model_version": "diagnose-rule"}
+                "topic": draft.get("topic"), "model_name": f"v119-issues+{prov}", "model_version": "diagnose-rule"}
     if OFFTOPIC_RE.search(last) and not FEEL_HINT_RE.search(last):  # v55 ขอเรื่องนอกหน้าที่ -> ไม่ให้ LLM แต่งร้าน/คำตอบการบ้าน
         parts = list(OFFTOPIC_PARTS) if OFFTOPIC_PARTS[0] not in said_ai else [OFFTOPIC_AGAIN]
         if known:
@@ -1911,7 +1913,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "off_topic",
-                "topic": draft.get("topic"), "model_name": f"v118-issues+{prov}", "model_version": "offtopic-rule"}
+                "topic": draft.get("topic"), "model_name": f"v119-issues+{prov}", "model_version": "offtopic-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -1919,7 +1921,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v118-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v119-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -1960,6 +1962,10 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         if known:
             remember(history, known[0], known[1])  # ไม่ลืมเรื่องที่เข้าใจไว้แล้วเพราะรอบนี้ใช้คำตอบสำรอง
         print(f"v48 ไม่ผ่าน ({why}) ใช้ร่างของระบบกฎ")
+        if FIX_FALLBACK_RE.search(last) and len(history_users(history)) >= 2 and FIX_FALLBACK[0] not in said_ai:
+            # v119 ผู้ใช้แก้ว่า "ไม่ใช่พี่สาว น้องสาวต่างหาก" แต่ร่างของระบบกฎพูดทวนประโยคแล้วเปลี่ยนเรื่อง -> ขอโทษแล้วชวนเล่าต่อ
+            return {**result, "reply_text": "\n\n".join(FIX_FALLBACK), "reply_parts": list(FIX_FALLBACK), "route": "fallback",
+                    "fallback_reason": why, "llm_ms": ms, "conf_reason": "v119:correct"}
         return {**result, "route": "fallback", "fallback_reason": why, "llm_ms": ms, "conf_reason": "v47"}
     got = ground_new(got, history, known)
     got = cover_check(last, got, known)
@@ -2023,4 +2029,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v118-issues+{prov}", "model_version": model}
+            "model_name": f"v119-issues+{prov}", "model_version": model}
