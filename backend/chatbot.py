@@ -45,7 +45,7 @@ LAYOUT_LIMITS = {
     "one_long": (1, MAX_LONG_CHARS),
 }
 # เลขเวอร์ชันของแชทบอท ใช้ตรวจว่าเครื่องเรารันโค้ดชุดล่าสุดจริง (ขึ้นในเทอร์มินัลตอนเปิดเซิร์ฟเวอร์ และใน /api/health)
-CHATBOT_BUILD = "v107-issues"
+CHATBOT_BUILD = "v108-issues"
 
 # ---------------------------------------------------------------------
 # คลังความรู้ต่อหัวข้อ
@@ -2081,7 +2081,7 @@ def _build_reply(history: list[dict], sentiment: str, used_replies: set | None =
                             "is_crisis": False}
                 return {"reply_text": bye, "topic": None, "intent": "goodbye", "is_crisis": False}
             thanks = _pick(THANKS_REPLIES, used_text)
-            if FEEL_BETTER_RE.search(last_l) and not re.search(r"ไม่(ค่อย)?(ดีขึ้น|สบายใจขึ้น|โล่ง)", last_l):  # v105
+            if FEEL_BETTER_RE.search(last_l) and not re.search(r"ไม่\S{0,5}(ดีขึ้น|สบายใจขึ้น|โล่ง|เบา)|ยัง\S{0,4}ไม่", last_l):  # v105
                 thanks = BETTER_THANKS_REPLY
             if _after_crisis:  # v87 ขอบคุณหลังข้อความวิกฤต -> ย้ำทางช่วยเบาๆ
                 return {"reply_parts": [thanks, CRISIS_THANKS_LINE], "reply_text": "", "topic": None, "intent": "thanks",
