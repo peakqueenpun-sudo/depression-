@@ -45,7 +45,7 @@ LAYOUT_LIMITS = {
     "one_long": (1, MAX_LONG_CHARS),
 }
 # เลขเวอร์ชันของแชทบอท ใช้ตรวจว่าเครื่องเรารันโค้ดชุดล่าสุดจริง (ขึ้นในเทอร์มินัลตอนเปิดเซิร์ฟเวอร์ และใน /api/health)
-CHATBOT_BUILD = "v110-issues"
+CHATBOT_BUILD = "v111-issues"
 
 # ---------------------------------------------------------------------
 # คลังความรู้ต่อหัวข้อ
@@ -1299,6 +1299,7 @@ THANKS_REPLIES = [
 ]
 # v105 "ดีขึ้นแล้ว ขอบคุณมากนะ" เดิมบอทถามกลับ "ตอนนี้รู้สึกยังไงบ้างครับ" ทั้งที่เพิ่งบอกไป
 FEEL_BETTER_RE = re.compile(r"ดีขึ้น|สบายใจขึ้น|โล่งขึ้น|โล่งใจ|เบาใจขึ้น|เบาขึ้น|รู้สึกดีขึ้น")
+JOKE_THANKS_REPLY = "ยินดีครับ ดีใจที่ทำให้ยิ้มได้บ้าง ถ้าอยากคุยอะไรต่อ บอกได้เลยนะครับ"  # v111 ขอบคุณหลังเล่ามุก
 BETTER_THANKS_REPLY = "ดีใจด้วยจริงๆ ครับที่รู้สึกดีขึ้น ถ้ามีอะไรอยากคุยต่อ ผมอยู่ตรงนี้เสมอนะครับ"
 EMPTY_REPLIES = [
     "ไม่เป็นไรเลยครับ ไม่ต้องรีบหรือต้องรู้คำตอบก็ได้ บางทีแค่บอกว่าวันนี้รู้สึกยังไงสั้นๆ ก็พอ เช่น เหนื่อย เศร้า หรือสับสน ตอนนี้ใกล้เคียงข้อไหนมากที่สุดครับ?",
@@ -2083,6 +2084,8 @@ def _build_reply(history: list[dict], sentiment: str, used_replies: set | None =
             thanks = _pick(THANKS_REPLIES, used_text)
             if FEEL_BETTER_RE.search(last_l) and not re.search(r"ไม่\S{0,5}(ดีขึ้น|สบายใจขึ้น|โล่ง|เบา)|ยัง\S{0,4}ไม่", last_l):  # v105
                 thanks = BETTER_THANKS_REPLY
+            elif "เฉลย:" in recent_ai and not _after_crisis:  # v111 "ขำดี ขอบคุณนะ" เดิมได้ "คุณเก่งมากที่กล้าเล่า"
+                thanks = JOKE_THANKS_REPLY
             if _after_crisis:  # v87 ขอบคุณหลังข้อความวิกฤต -> ย้ำทางช่วยเบาๆ
                 return {"reply_parts": [thanks, CRISIS_THANKS_LINE], "reply_text": "", "topic": None, "intent": "thanks",
                         "is_crisis": False}
