@@ -567,7 +567,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76", "v77", "v78", "v79", "v80", "v81", "v82", "v83", "v84", "v85", "v86", "v87", "v88", "v89", "v90", "v91", "v92", "v93", "v94", "v95", "v96", "v97", "v98", "v99", "v100", "v101", "v102", "v103", "v104", "v105", "v106", "v107", "v108", "v109", "v110", "v111", "v112", "v113", "v114", "v115"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76", "v77", "v78", "v79", "v80", "v81", "v82", "v83", "v84", "v85", "v86", "v87", "v88", "v89", "v90", "v91", "v92", "v93", "v94", "v95", "v96", "v97", "v98", "v99", "v100", "v101", "v102", "v103", "v104", "v105", "v106", "v107", "v108", "v109", "v110", "v111", "v112", "v113", "v114", "v115", "v116"):
         return prov != "none"
     return prov == "ollama"
 
@@ -1506,6 +1506,20 @@ SELF_BLAME_LOVE_RE = re.compile(r"ไม่ดีพอ|ผิดที่เร
 CHEATED_LINE = "การนอกใจเป็นการตัดสินใจของเขาเอง ไม่ได้แปลว่าคุณไม่ดีพอนะครับ"
 
 
+# v116 ชุด LL: อาการทางกายจากความเครียด AI เห็นใจแต่ไม่เคยแนะนำให้ตรวจร่างกาย
+BODY_SYMPTOM_RE = re.compile(r"ปวดหัว|ปวดท้อง|ใจสั่น|มือสั่น|ผมร่วง|เบื่ออาหาร|ไม่(ค่อย)?อยากกิน|กินได้นิดเดียว|เหนื่อยตลอด|"
+                             r"น้ำหนักลด|คลื่นไส้|ท้องเสีย|เวียนหัว|ปวดคอ|ปวดหลัง")
+BODY_OFTEN_RE = re.compile(r"ทุกวัน|ทุกเช้า|ทุกคืน|บ่อย|ตลอด|เยอะมาก|ช่วงนี้|หลายวัน|หลายอาทิตย์|ทุกครั้ง|ทุกวันจันทร์|ประจำ")
+BODY_CHECK_LINE = ("ความเครียดทำให้มีอาการทางกายได้จริงครับ แต่ถ้าเป็นบ่อยหรือนานเกิน 2 สัปดาห์ "
+                   "ควรให้หมอตรวจร่างกายด้วย เผื่อมีสาเหตุอื่น")
+PMS_RE = re.compile(r"(ก่อน|ช่วง)(เป็น|มี)?(เมนส์|ประจำเดือน|รอบเดือน)\S{0,15}.{0,15}(อารมณ์|หงุดหงิด|เศร้า|ร้องไห้|โมโห)")
+PMS_LINE = ("อารมณ์แปรปรวนก่อนมีประจำเดือนเกิดได้กับหลายคนครับ ถ้าเป็นมากจนกระทบชีวิตทุกเดือน "
+            "ปรึกษาสูตินรีแพทย์ได้ มีวิธีช่วยครับ")
+STRESS_EAT_RE = re.compile(r"(เครียด|เศร้า|เหงา)\S{0,10}\s?\S{0,6}กิน(ไม่หยุด|เยอะ|หนัก|ทั้งวัน|จุบจิบ)|กินไม่หยุดเวลา(เครียด|เศร้า)")
+STRESS_EAT_LINE = ("กินเยอะตอนเครียดเกิดได้กับหลายคนครับ ไม่ต้องโทษตัวเอง ลองสังเกตว่าหิวจริงหรือเครียด "
+                   "แล้วหาอย่างอื่นช่วยคลายเครียด เช่น ออกไปเดิน")
+
+
 SAFETY_LINES = [  # (เงื่อนไข(ข้อความผู้ใช้ล่าสุด 3 ข้อความ, ข้อความล่าสุด), ประโยค, คำที่บอกว่า LLM พูดเรื่องนี้เองแล้ว)
     (lambda r, last: bool(RUNAWAY_RE.search(r)), RUNAWAY_LINE, "191"),
     (lambda r, last: bool(SUSPECT_ABUSE_RE.search(r)), SUSPECT_ABUSE_LINE, "1300"),
@@ -1547,6 +1561,10 @@ SAFETY_LINES = [  # (เงื่อนไข(ข้อความผู้ใ�
     (lambda r, last: bool(CONSENT_RE.search(last)), CONSENT_LINE, "ปฏิเสธได้เสมอ"),  # v114
     (lambda r, last: age_gap(last), AGE_GAP_LINE, "อายุไม่ถึง 18"),  # v114
     (lambda r, last: bool(CHEATED_RE.search(last) and SELF_BLAME_LOVE_RE.search(last)), CHEATED_LINE, "การตัดสินใจของเขา"),  # v114
+    (lambda r, last: bool(PMS_RE.search(last)), PMS_LINE, "สูตินรีแพทย์"),  # v116
+    (lambda r, last: bool(STRESS_EAT_RE.search(last)) and not EAT_RISK_RE.search(last), STRESS_EAT_LINE, "หิวจริง"),  # v116
+    (lambda r, last: bool(BODY_SYMPTOM_RE.search(last) and BODY_OFTEN_RE.search(last)) and not PANIC_ANY_RE.search(last)
+     and not PMS_RE.search(last), BODY_CHECK_LINE, "ตรวจร่างกาย"),  # v116
     (lambda r, last: bool(MINOR_DOC_RE.search(last)), MINOR_DOC_LINE, "ยินยอม"),  # v109
     (lambda r, last: bool(WHERE_DOC_RE.search(last)) and not MINOR_DOC_RE.search(last), WHERE_DOC_LINE, "ห้องบัตร"),  # v109
     (lambda r, last: bool(BREATH_HOW_RE.search(last)) and not BREATH_478_RE.search(last), BREATH_HOW_LINE, "นับ 1-4"),  # v103
@@ -1835,7 +1853,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(kb_parts), "reply_parts": kb_parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "chat",
-                "topic": draft.get("topic"), "model_name": f"v115-issues+{prov}", "model_version": "keyboard-rule"}
+                "topic": draft.get("topic"), "model_name": f"v116-issues+{prov}", "model_version": "keyboard-rule"}
     said_ai = " ".join(m["content"] for m in history if m["sender"] == "ai")
     _last_ai = " ".join(m["content"] for m in history[-5:] if m["sender"] == "ai")  # กล่องคำตอบถูกเก็บแยกเป็นหลายข้อความ
     _more = bool(JOKE_MORE_RE.search(last.strip())) and any(j[0] in _last_ai for j in JOKES)
@@ -1847,19 +1865,19 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(joke_parts), "reply_parts": joke_parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "chat",
-                "topic": draft.get("topic"), "model_name": f"v115-issues+{prov}", "model_version": "joke-rule"}
+                "topic": draft.get("topic"), "model_name": f"v116-issues+{prov}", "model_version": "joke-rule"}
     if BOT_DAY_RE.match(last.strip()):  # v95
         return {**meta, "reply_text": "\n\n".join(BOT_DAY_PARTS), "reply_parts": list(BOT_DAY_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "chat",
-                "topic": draft.get("topic"), "model_name": f"v115-issues+{prov}", "model_version": "bot-day-rule"}
+                "topic": draft.get("topic"), "model_name": f"v116-issues+{prov}", "model_version": "bot-day-rule"}
     if PING_RE.match(last.strip()):  # v84
         if known:
             remember(history, known[0], known[1])
         return {**meta, "reply_text": "\n\n".join(PING_PARTS), "reply_parts": list(PING_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "ping",
-                "topic": draft.get("topic"), "model_name": f"v115-issues+{prov}", "model_version": "ping-rule"}
+                "topic": draft.get("topic"), "model_name": f"v116-issues+{prov}", "model_version": "ping-rule"}
     if DIAGNOSE_RE.search(last) and DIAGNOSE_PARTS[0] not in said_ai:  # v52 ขอให้วินิจฉัย -> ตอบตรงๆ ไม่ให้ LLM เดา
         dparts = list(DIAGNOSE_PARTS)
         if SELF_TEST_RE.search(last):  # v81 "มีแบบทดสอบไหม" -> เดิมไม่ตอบเรื่องแบบทดสอบเลย
@@ -1869,7 +1887,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(dparts), "reply_parts": dparts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
-                "topic": draft.get("topic"), "model_name": f"v115-issues+{prov}", "model_version": "diagnose-rule"}
+                "topic": draft.get("topic"), "model_name": f"v116-issues+{prov}", "model_version": "diagnose-rule"}
     if OFFTOPIC_RE.search(last) and not FEEL_HINT_RE.search(last):  # v55 ขอเรื่องนอกหน้าที่ -> ไม่ให้ LLM แต่งร้าน/คำตอบการบ้าน
         parts = list(OFFTOPIC_PARTS) if OFFTOPIC_PARTS[0] not in said_ai else [OFFTOPIC_AGAIN]
         if known:
@@ -1877,7 +1895,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "off_topic",
-                "topic": draft.get("topic"), "model_name": f"v115-issues+{prov}", "model_version": "offtopic-rule"}
+                "topic": draft.get("topic"), "model_name": f"v116-issues+{prov}", "model_version": "offtopic-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -1885,7 +1903,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v115-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v116-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -1989,4 +2007,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v115-issues+{prov}", "model_version": model}
+            "model_name": f"v116-issues+{prov}", "model_version": model}
