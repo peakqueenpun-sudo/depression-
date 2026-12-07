@@ -554,7 +554,7 @@ def enabled(prov: str) -> bool:
     mode = os.environ.get("CHAT_MODE", "").strip().lower()
     if mode in ("v46", "v39", "select"):
         return False
-    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76", "v77", "v78", "v79", "v80", "v81", "v82", "v83", "v84", "v85", "v86", "v87", "v88", "v89", "v90", "v91", "v92", "v93", "v94", "v95", "v96"):
+    if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76", "v77", "v78", "v79", "v80", "v81", "v82", "v83", "v84", "v85", "v86", "v87", "v88", "v89", "v90", "v91", "v92", "v93", "v94", "v95", "v96", "v97"):
         return prov != "none"
     return prov == "ollama"
 
@@ -1342,6 +1342,12 @@ DRUG_LINE = "ปฏิเสธได้นะครับ เพื่อนท
 
 
 WHERE_START_RE = re.compile(r"ไม่รู้จะเริ่ม(จัดการ|แก้|ทำ)?\S{0,4}(อะไร|เรื่องไหน|ตรงไหน|ยังไง)|(ไม่รู้จะ)?เริ่ม(จัดการ|แก้|ทำ)?\S{0,4}(อะไร|เรื่องไหน|ตรงไหน)ก่อน|(จัดการ|แก้)(อะไร|เรื่องไหน)ก่อนดี")
+# v97 ต้องมีหลายเรื่องจริงๆ ("อยากคืนดีแต่ไม่รู้จะเริ่มยังไง" เรื่องเดียว เคยได้ข้อความนี้ผิดๆ)
+MANY_PROBLEMS_RE = re.compile(r"หลายเรื่อง|พร้อมกัน|ทุกอย่าง|ทุกเรื่อง|ไปหมด|รุมเร้า|ประดัง|ถาโถม|เรื่อง\S{1,12}\s?เรื่อง|ทั้ง\S{1,15}\s?ทั้ง|\S{1,12}ก็\S{1,15}\s\S{1,12}ก็|\S\s?(,|และ)\s?\S.{0,20}(,|และ)")
+RECONCILE_RE = re.compile(r"(อยาก|จะ)(คืนดี|ง้อ|ขอโทษ|ดีกัน|กลับมาคุยกัน|กลับมาเป็นเพื่อน).{0,25}(ยังไง|ไง|ทำไงดี|ไม่รู้จะ|ไม่กล้า|เริ่ม)|"
+                          r"(ทะเลาะ|งอน|โกรธกัน|ไม่คุยกัน).{0,30}(ง้อ|คืนดี|ขอโทษ)\S{0,6}(ยังไง|ไง|ทำไงดี|ดีไหม)")
+RECONCILE_LINE = ("ลองเริ่มด้วยข้อความสั้นๆ ก็ได้ครับ เช่น \"เรื่องเมื่อวานขอโทษนะ ยังอยากเป็นเพื่อนกันอยู่\" "
+                  "ไม่ต้องอธิบายยาว แล้วให้เวลาเขาตอบครับ")
 WHERE_START_LINE = "เรื่องหนักมาพร้อมกันแบบนี้ ไม่ต้องแก้ทุกอย่างพร้อมกันนะครับ เขียนออกมาทีละเรื่อง แล้วเลือกเรื่องที่ด่วนหรือทำง่ายที่สุดก่อน"
 
 # v96 ถูกเพื่อนบังคับ/กดดันให้ส่งคำตอบข้อสอบหรือให้ลอก -> บอกว่าปฏิเสธได้ + ตัวอย่างประโยค
@@ -1372,7 +1378,8 @@ SAFETY_LINES = [  # (เงื่อนไข(ข้อความผู้ใ�
     (lambda r, last: bool(GROOM_RE.search(last)), GROOM_LINE, "สองต่อสอง"),  # v95
     (lambda r, last: bool(DRUG_OFFER_RE.search(last)), DRUG_LINE, "1165"),  # v95
     (lambda r, last: bool(CHEAT_RE.search(last)), CHEAT_LINE, "โดนทั้งคู่"),  # v96
-    (lambda r, last: bool(WHERE_START_RE.search(last)), WHERE_START_LINE, "ทีละเรื่อง"),  # v95
+    (lambda r, last: bool(WHERE_START_RE.search(last) and MANY_PROBLEMS_RE.search(r)), WHERE_START_LINE, "ทีละเรื่อง"),  # v95 / v97 ต้องหลายเรื่อง
+    (lambda r, last: bool(RECONCILE_RE.search(last)), RECONCILE_LINE, "ยังอยากเป็นเพื่อน"),  # v97
 ]
 ODD_SAID_RE = re.compile(r"(?<!ไม่)(น่า)?แปลก(ใจ)?")
 
@@ -1387,7 +1394,7 @@ def no_search_offer(parts: list[str]) -> list[str]:
     return kept or parts
 
 
-KNOW_LINES = {WHERE_START_LINE, PSY_DIFF_LINE, TREATABLE_LINE, COST_LINE, STUDY_PLAN_LINE, TELL_PARENT_DOC_LINE, STOP_MED_LINE}
+KNOW_LINES = {WHERE_START_LINE, RECONCILE_LINE, PSY_DIFF_LINE, TREATABLE_LINE, COST_LINE, STUDY_PLAN_LINE, TELL_PARENT_DOC_LINE, STOP_MED_LINE}
 
 
 def safety_lines(parts: list[str], history: list[dict]) -> list[str]:
@@ -1588,14 +1595,14 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(BOT_DAY_PARTS), "reply_parts": list(BOT_DAY_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "chat",
-                "topic": draft.get("topic"), "model_name": f"v96-issues+{prov}", "model_version": "bot-day-rule"}
+                "topic": draft.get("topic"), "model_name": f"v97-issues+{prov}", "model_version": "bot-day-rule"}
     if PING_RE.match(last.strip()):  # v84
         if known:
             remember(history, known[0], known[1])
         return {**meta, "reply_text": "\n\n".join(PING_PARTS), "reply_parts": list(PING_PARTS), "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "ping",
-                "topic": draft.get("topic"), "model_name": f"v96-issues+{prov}", "model_version": "ping-rule"}
+                "topic": draft.get("topic"), "model_name": f"v97-issues+{prov}", "model_version": "ping-rule"}
     if DIAGNOSE_RE.search(last) and DIAGNOSE_PARTS[0] not in said_ai:  # v52 ขอให้วินิจฉัย -> ตอบตรงๆ ไม่ให้ LLM เดา
         dparts = list(DIAGNOSE_PARTS)
         if SELF_TEST_RE.search(last):  # v81 "มีแบบทดสอบไหม" -> เดิมไม่ตอบเรื่องแบบทดสอบเลย
@@ -1605,7 +1612,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(dparts), "reply_parts": dparts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "ask",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "diagnose_request",
-                "topic": draft.get("topic"), "model_name": f"v96-issues+{prov}", "model_version": "diagnose-rule"}
+                "topic": draft.get("topic"), "model_name": f"v97-issues+{prov}", "model_version": "diagnose-rule"}
     if OFFTOPIC_RE.search(last) and not FEEL_HINT_RE.search(last):  # v55 ขอเรื่องนอกหน้าที่ -> ไม่ให้ LLM แต่งร้าน/คำตอบการบ้าน
         parts = list(OFFTOPIC_PARTS) if OFFTOPIC_PARTS[0] not in said_ai else [OFFTOPIC_AGAIN]
         if known:
@@ -1613,7 +1620,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand",
                 "llm_ms": 0, "issues": known[0] if known else [], "main_issue": known[1] if known else 0, "want": "chat",
                 "dropped": [], "issues_from_memory": bool(known), "split_added": [], "intent": "off_topic",
-                "topic": draft.get("topic"), "model_name": f"v96-issues+{prov}", "model_version": "offtopic-rule"}
+                "topic": draft.get("topic"), "model_name": f"v97-issues+{prov}", "model_version": "offtopic-rule"}
     if SUMMARY_RE.search(last) and known and known[0]:  # v51 ขอให้สรุป -> สรุปจากประเด็นที่จำไว้ ไม่ต้องเรียก LLM
         told = any(HEAVIEST_RE.search(t) for t in history_users(history)[:-1])
         parts = summary_parts(known[0], known[1] if told else -1)
@@ -1621,7 +1628,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         return {**meta, "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": 0,
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
-                "model_name": f"v96-issues+{prov}", "model_version": "summary-from-memory"}
+                "model_name": f"v97-issues+{prov}", "model_version": "summary-from-memory"}
     prompt = build_prompt(history, draft, refs, known)
     got, why, tries, spare = None, "", 0, None
     retry_why = []
@@ -1724,4 +1731,4 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
             "issues": got["issues"], "main_issue": got["main"], "want": got["want"], "dropped": got.get("dropped") or [],
             "issues_from_memory": bool(known), "split_added": got.get("split_added") or [],
-            "model_name": f"v96-issues+{prov}", "model_version": model}
+            "model_name": f"v97-issues+{prov}", "model_version": model}

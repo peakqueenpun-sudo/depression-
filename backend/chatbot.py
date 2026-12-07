@@ -45,7 +45,7 @@ LAYOUT_LIMITS = {
     "one_long": (1, MAX_LONG_CHARS),
 }
 # เลขเวอร์ชันของแชทบอท ใช้ตรวจว่าเครื่องเรารันโค้ดชุดล่าสุดจริง (ขึ้นในเทอร์มินัลตอนเปิดเซิร์ฟเวอร์ และใน /api/health)
-CHATBOT_BUILD = "v96-issues"
+CHATBOT_BUILD = "v97-issues"
 
 # ---------------------------------------------------------------------
 # คลังความรู้ต่อหัวข้อ
@@ -1268,6 +1268,8 @@ ADVICE_PATTERNS = [
 ]
 GOODBYE_WORDS = ["bye", "บาย", "ไว้คุยกันใหม่", "ไปก่อนนะ", "ไปละ", "ฝันดี", "แค่นี้ก่อน", "เดี๋ยวมาใหม่", "good night",
                  "ไปนอนแล้ว", "ไปนอนก่อน", "ไปแล้วนะ", "พอก่อน", "ขอตัวก่อน"]  # v56
+# v97 "ขอบคุณนะ รู้สึกดีขึ้นแล้ว ไปอ่านหนังสือก่อน" = ลา (เดิมบอทถามต่อว่าเครียดเรื่องอะไรที่สุด)
+GOODBYE_LATER_RE = re.compile(r"ไป(อ่าน|ทำ|กิน|นอน|อาบ|เรียน|เล่น|เตรียม|ติว|ซ้อม|ช่วย)\S{0,15}ก่อน(นะ|ละ|แล้ว)?\s?(ครับ|ค่ะ|คะ|จ้า|จ้ะ)?$")
 # v56 ผู้ใช้บอกว่าไม่อยากคุยแล้ว -> ไม่ซักต่อ เคารพการตัดสินใจ เปิดประตูไว้ + บอกสายด่วนเบาๆ
 STOP_CHAT_RE = re.compile(r"^(ไม่อยากคุย|ไม่คุย|ไม่อยากพูด)(แล้ว|ต่อ|ละ)?\s?(นะ|ครับ|ค่ะ|คะ|อะ|อ่ะ)?$")
 STOP_CHAT_REPLY = ("ได้เลยครับ ไม่ต้องฝืนคุยนะครับ ถ้าอยากกลับมาเล่าเมื่อไหร่ ผมอยู่ตรงนี้เสมอ "
@@ -2026,8 +2028,8 @@ def _build_reply(history: list[dict], sentiment: str, used_replies: set | None =
 
     advice = is_advice_request(last)
     short = len(last_l) <= 12
-    _bye = any(w in last_l.replace("ระบาย", "").replace("สบาย", "") for w in GOODBYE_WORDS)
-    if not advice and not short and len(last_l) <= (40 if _bye else 30) and any(w in last_l for w in THANKS_WORDS) \
+    _bye = any(w in last_l.replace("ระบาย", "").replace("สบาย", "") for w in GOODBYE_WORDS) or bool(GOODBYE_LATER_RE.search(last_l.strip()))
+    if not advice and not short and len(last_l) <= (55 if _bye else 30) and any(w in last_l for w in THANKS_WORDS) \
             and not re.search(r"แต่|ยัง|ไม่|\?|ทำไม|เพราะ", last_l):
         short = True  # v51 ขอบคุณ + คำปิดท้ายสั้นๆ ("ขอบคุณนะ จะลองดู") -> ตอบรับคำขอบคุณ
     # v56 "ขอระบาย" มีคำว่า "บาย" ซ่อนอยู่ -> ตัด "ระบาย" ออกก่อนดูคำลา
@@ -2043,13 +2045,17 @@ def _build_reply(history: list[dict], sentiment: str, used_replies: set | None =
     # เจตนาพิเศษ: ทักทาย / ขอบคุณ / ตอบสั้นไม่รู้จะพูดอะไร (ข้อความสั้น และไม่ได้ขอคำแนะนำ)
     if not advice and short:
         if any(w in last_l for w in THANKS_WORDS):
-            if any(w in last_l.replace("ระบาย", "").replace("สบาย", "") for w in GOODBYE_WORDS):  # v71 ขอบคุณ + ลา -> ลา ไม่ถามความรู้สึกต่อ
-                return {"reply_text": _pick(GOODBYE_REPLIES, used_text), "topic": None, "intent": "goodbye",
-                        "is_crisis": False}
-            thanks = _pick(THANKS_REPLIES, used_text)
             recent_ai = " ".join(m["content"] for m in history[-6:] if m["sender"] == "ai")
-            if "1323" in recent_ai and ("ผมได้ยินสิ่งที่คุณพูด" in recent_ai or "ขอบคุณที่กล้าบอกผม" in recent_ai
-                                        or IMMINENT_REPLY[0] in recent_ai):  # v87 ขอบคุณหลังข้อความวิกฤต -> ย้ำทางช่วยเบาๆ
+            _after_crisis = "1323" in recent_ai and ("ผมได้ยินสิ่งที่คุณพูด" in recent_ai or "ขอบคุณที่กล้าบอกผม" in recent_ai
+                                                     or IMMINENT_REPLY[0] in recent_ai)
+            if _bye:  # v71 ขอบคุณ + ลา -> ลา ไม่ถามความรู้สึกต่อ / v97 หลังวิกฤต -> ย้ำทางช่วยเบาๆ ด้วย
+                bye = _pick(GOODBYE_REPLIES, used_text)
+                if _after_crisis:
+                    return {"reply_parts": [bye, CRISIS_THANKS_LINE], "reply_text": "", "topic": None, "intent": "goodbye",
+                            "is_crisis": False}
+                return {"reply_text": bye, "topic": None, "intent": "goodbye", "is_crisis": False}
+            thanks = _pick(THANKS_REPLIES, used_text)
+            if _after_crisis:  # v87 ขอบคุณหลังข้อความวิกฤต -> ย้ำทางช่วยเบาๆ
                 return {"reply_parts": [thanks, CRISIS_THANKS_LINE], "reply_text": "", "topic": None, "intent": "thanks",
                         "is_crisis": False}
             return {"reply_text": thanks, "topic": None, "intent": "thanks", "is_crisis": False}
