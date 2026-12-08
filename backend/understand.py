@@ -1016,6 +1016,9 @@ def validate(out, history: list[dict], draft: dict) -> tuple[dict | None, str]:
         parts = [parts]
     if not isinstance(parts, list):
         return None, "ไม่มี reply"
+    # g3 Gemini บางทีตอบกล่องเป็น {"text": "..."} แทนข้อความ -> เอาข้อความข้างใน (ไม่ให้หลุด "{'text': ...}" ไปถึงผู้ใช้)
+    parts = [(p.get("text") or next((v for v in p.values() if isinstance(v, str)), "")) if isinstance(p, dict) else p
+             for p in parts]
     parts = [" ".join(str(p).split()) for p in parts if str(p).strip()]
     parts = [re.sub(r"ค่ะ|คะ(?=\s|$|\?)", "ครับ", p) for p in parts]  # บอทพูด "ครับ" เสมอ
     parts = [p.replace(" + ", " และ ") for p in parts]
@@ -1675,6 +1678,14 @@ def g2_no_where_q(parts: list[str], history: list[dict]) -> list[str]:
     return out
 
 
+G3_META_RE = re.compile(r"ต่างหาก|ไม่ใช่|อีกเรื่อง|อยากเล่า|หนักสุด|ที่สุด|เปลี่ยนเรื่อง|ดีจัง|เยี่ยม|ใช่แล้ว|ถูกแล้ว")  # g3 แก้ความเข้าใจ/พูดถึงบทสนทนา/ประชด
+G3_FIRST_PERSON_RE = re.compile(r"เรา(?!ะ)|ฉัน|หนู|ผม|กู")  # "ตัวเอง" เป็นกลาง ใช้ทวนได้
+G3_SELF_JUDGE_RE = re.compile(r"โง่|ไร้ค่า|ห่วย|ขี้แพ้|น่าเกลียด|เป็นภาระ|ไม่มีใครรัก|ผิดเอง|เกลียด")
+G3_CONT_RE = re.compile(r"^(แต่|เพราะ|เลย|ถ้า|ไม่งั้น|ก็|ใช่|งั้น|เผื่อ|หรือ|ไม่รู้|ทุก|เรื่อง|ประมาณ|อ้อ|คุยกับ|ลองแล้ว|ไม่มีเหตุผล)|ล่ะ$|ถาม|แค่อยาก|ไม่ได้ผล|เหมือนกัน|คุณ")  # ต่อจากข้อความก่อน ยกมาเดี่ยวๆ ไม่รู้เรื่อง
+G3_EMOJI_RE = re.compile("[🌀-🫿☀-➿]+")
+G3_FEEL_WORDS_RE = re.compile(r"(ความ)?รู้สึก|ตัวเอง|จริงๆ|มากเลย|แล้ว")
+
+
 def g2_anchor(parts: list[str], last: str, want: str) -> list[str]:
     """g2 กล่องแรกพูดลอยๆ ("คงใจหายและช็อกน่าดูเลยนะครับ") ไม่บอกว่าเรื่องอะไร (เจอกับ Gemini flash-lite บ่อย)
     -> เติมเหตุการณ์จากข้อความสั้นของผู้ใช้ไว้หน้า ("พ่อกับแม่จะหย่ากันแล้ว คงใจหาย...") แบบที่ Ollama ตอบ
@@ -1682,19 +1693,49 @@ def g2_anchor(parts: list[str], last: str, want: str) -> list[str]:
     if not parts or want != "vent" or os.environ.get("G2_ANCHOR", "1") == "0":
         return parts
     ev = re.sub(r"\s+", " ", last.strip())
-    if not (6 <= len(ev) <= 45) or G2_NOT_EVENT_RE.search(ev) or re.search(r"[A-Za-z]{3,}", ev):
+    if not (6 <= len(ev) <= 45) or G2_NOT_EVENT_RE.search(ev) or G3_META_RE.search(ev) or re.search(r"[A-Za-z]{3,}", ev):
         return parts
     first = parts[0]
     if not G2_VAGUE_OPEN_RE.match(first):
         return parts
     a, b = re.sub(r"\s", "", ev), re.sub(r"\s", "", first)
+    b = G3_FEEL_WORDS_RE.sub("|", b)  # g3 คำความรู้สึกที่ใช้กันทั่วไป ("รู้สึก") ไม่นับว่าพูดถึงเรื่องแล้ว
     if difflib.SequenceMatcher(None, a, b, autojunk=False).find_longest_match(0, len(a), 0, len(b)).size >= 5:
         return parts  # พูดถึงเรื่องแล้ว ("แล้ว" 4 ตัวอักษรไม่นับ)
     ev = re.sub(r"^(เรา|ฉัน|หนู|ผม)(โดน|ถูก)", r"\2", ev)
-    ev = re.sub(r"เรา(?!ะ)|ฉัน|หนู(?=โดน|ถูก|ไม่|อยาก|เป็น|กับ)", "คุณ", ev)
-    ev = re.sub(r"(แล้ว|อ่ะ|อะ|เลย|จัง|มาก)+$", "", ev).strip()
+    ev = G3_EMOJI_RE.sub("", ev).strip()
+    ev = re.sub(r"^(แล้ว(ก็)?|แก+|เออ|คือ(ว่า)?|อืม+)\s*", "", ev)  # g3 คำขึ้นต้นที่ไม่ใช่เรื่อง
+    ev = re.sub(r"\s?(งั้นแหละ|แหละ|อ่ะ|นะ)$", "", ev)
+    ev = re.sub(r"(?<=[ก-๙])\s*(?<!เย)อะ$", "", ev)  # g3 "อะ" ท้ายประโยค (ไม่ตัด "อะ" ใน "เยอะ")
+    ev = re.sub(r"(?<!ที่)(?<!ก่อน)(แล้ว|เลย|จัง)$", "", ev).strip()  # g3 ตัดครั้งเดียว ("เยอะมาก" เคยเหลือ "เย", "ที่แล้ว" ต้องอยู่)
+    if len(ev) < 5 or G3_FIRST_PERSON_RE.search(ev) or G3_SELF_JUDGE_RE.search(ev) or G3_CONT_RE.search(ev):
+        return parts  # g3 มี "เรา/ฉัน" -> เปลี่ยนเป็น "คุณ" แล้วฟังเหมือนบอทยืนยัน ("เพื่อนไม่ชอบคุณ", "คุณโง่") ไม่เติม
     new = f"{ev} {first}"
     return [new] + parts[1:] if len(new) <= 130 else parts
+
+
+G3_NO_Q_RE = re.compile(r"แค่อยาก(ระบาย|เล่า|ให้ฟัง)|ไม่ต้องถาม|ไม่อยาก(ตอบ|เล่า|คุย)|ไม่ต้องแนะนำ|ขอบคุณ|บาย|ไปนอน|พอแค่นี้|แค่นี้แหละ")
+
+
+G3_Q_EXTRA_RE = re.compile(r"หรือ.{1,40}(ครับ|คะ)\s*$|เมื่อไหร่|เมื่อไร|ใคร|กว่ากัน|หรือยัง|ตรงไหน|กี่|เหรอ|ป่าว|ไหม|เล่า(ให้|ต่อ|เพิ่ม)|ฟังอยู่|ยัง(ครับ)?\s*$")
+
+
+def g3_keep_question(parts: list[str], history: list[dict], want: str) -> list[str]:
+    """g3 ตัวกรองเดิมตัดคำถามของ Gemini ทิ้ง (เช่น ถามความรู้สึกที่บอกแล้ว) เหลือแต่กล่องรับฟัง ผู้ใช้ไม่รู้จะเล่าต่อตรงไหน
+    -> ตอนระบาย ถ้าไม่เหลือคำถามเลย ต่อคำถามเปิดหนึ่งข้อ (ยกเว้นผู้ใช้ขอแค่ระบาย/ลา หรือบอทเพิ่งถามประโยคนี้)"""
+    if want != "vent" or not parts or len(parts) >= 3 or os.environ.get("G3_KEEP_Q", "1") == "0":
+        return parts
+    if any(QUESTION_RE.search(p) or G3_Q_EXTRA_RE.search(p) for p in parts):
+        return parts
+    if any(_fixed_line(p) or re.search(r"\d{3,}", p) for p in parts):
+        return parts  # g3 มีเบอร์สายด่วน/ประโยคความปลอดภัย -> ไม่ต่อคำถามทั่วไปท้าย (วัดจริง: ต่อหลังคำตอบวิกฤต)
+    users = history_users(history)
+    if G3_NO_Q_RE.search(" ".join(users[-3:])):
+        return parts
+    recent_ai = " ".join(m["content"] for m in history[-6:] if m["sender"] == "ai")
+    if OPEN_Q in recent_ai:
+        return parts
+    return parts + [OPEN_Q]
 
 
 def g1_polish(parts: list[str]) -> list[str]:
@@ -1723,7 +1764,12 @@ def g1_polish(parts: list[str]) -> list[str]:
                    .find_longest_match(0, len(flat), 0, len(re.sub(r"\s", "", f))).size >= 12 for f in fixed):
                 continue
         keep.append(p)
+    if COST_LINE in keep and os.environ.get("G3_COST_DEDUP", "0") == "1":  # g3 ปิดไว้: gemma ชอบแบบมีคำอธิบายของ Gemini ด้วย (แพ้ 2 ใน 2)
+        keep = [p for p in keep if p == COST_LINE or not G3_COST_SAID_RE.search(p)]
     return keep or cleaned
+
+
+G3_COST_SAID_RE = re.compile(r"(โรงพยาบาล|รพ\.?)\s?รัฐ.*เอกชน|เอกชน.*(โรงพยาบาล|รพ\.?)\s?รัฐ")
 
 
 def safety_lines(parts: list[str], history: list[dict]) -> list[str]:
@@ -2124,6 +2170,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     parts = g2_anchor(parts, last, got["want"])  # g2
     parts = g2_no_where_q(parts, history)  # g2
     parts = g1_polish(parts)  # g1
+    parts = g3_keep_question(parts, history, got["want"])  # g3
     remember(history, got["issues"], got["main"])
     import contextlib
     import io

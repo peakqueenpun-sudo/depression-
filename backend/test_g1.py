@@ -205,7 +205,29 @@ with mock.patch.object(SA, "call_ollama_json") as co:
     except OSError:
         pass
 check("Ollama พักอยู่ -> ไม่เรียก Ollama ซ้ำ", not co.called)
+# g3 แบ่งเวลา: มีตัวสำรอง -> Gemini ได้ไม่เกิน 15 วิ, Ollama ได้เวลาที่เหลือ (อย่างน้อย 10 วิ)
+SA._ollama.update(down_until=0.0, fails=0, last_error="")
+seen = {}
+import backend.ai as AI  # noqa: E402
+def fake_gem(system, contents, max_tokens, temperature, timeout=None, json_mode=False):
+    seen["g"] = timeout
+    raise TimeoutError("ช้า")
+def fake_oll(system, prompt, temperature=None, timeout=None, num_predict=None):
+    seen["o"] = timeout
+    return {"reply": ["สำรอง"]}
+with mock.patch.object(AI, "_call_gemini", fake_gem), mock.patch.object(SA, "call_ollama_json", fake_oll):
+    out = SA._gemini_then_ollama("s", "p", 0.5, None, 25)
+check("มีตัวสำรอง: Gemini ได้ 15 วิ Ollama ได้เวลาที่เหลือ", out == {"reply": ["สำรอง"]} and seen["g"] == 15 and 10 <= seen["o"] <= 25, seen)
+with mock.patch.object(AI, "_call_gemini", return_value="ไม่ใช่ JSON"), mock.patch.object(SA, "call_ollama_json", fake_oll):
+    out = SA._gemini_then_ollama("s", "p", 0.5, None, 25)
+check("Gemini ตอบ JSON เสีย -> ใช้ Ollama", out == {"reply": ["สำรอง"]}, out)
 os.environ.pop("LLM_FALLBACK")
+with mock.patch.object(AI, "_call_gemini", fake_gem):
+    try:
+        SA._gemini_then_ollama("s", "p", 0.5, None, 25)
+    except TimeoutError:
+        pass
+check("ไม่มีตัวสำรอง: Gemini ได้เวลาเต็ม", seen["g"] == 25, seen)
 SA._ollama.update(down_until=0.0, fails=0, last_error="")
 h = SA.ollama_status()
 check("health มีสถานะ Gemini ไม่มีคีย์", h["provider"] == "gemini" and "gemini" in h and "K1" not in json.dumps(h), h)
@@ -226,7 +248,13 @@ check("กล่องที่มีเบอร์สายด่วนไม�
 A = U.g2_anchor
 check("กล่องแรกลอยๆ -> เติมเหตุการณ์", A(["คงใจหายและช็อกน่าดูเลยนะครับ", "q"], "พ่อกับแม่จะหย่ากันแล้ว", "vent")[0]
       == "พ่อกับแม่จะหย่ากัน คงใจหายและช็อกน่าดูเลยนะครับ")
-check("เปลี่ยน 'เรา' เป็น 'คุณ'", A(["คงเจ็บมากเลยนะครับ"], "โดนเพื่อนนินทาว่าเราเฟค", "vent")[0].startswith("โดนเพื่อนนินทาว่าคุณเฟค"))
+check("g3 มี 'เรา' กลางประโยค -> ไม่เติม (กันบอทพูดเหมือนยืนยัน)", A(["คงเจ็บมากเลยนะครับ"], "โดนเพื่อนนินทาว่าเราเฟค", "vent")[0] == "คงเจ็บมากเลยนะครับ")
+check("g3 'เราโดน...' -> ตัด 'เรา' แล้วเติมได้", A(["คงเจ็บมากเลยนะครับ"], "เราโดนเพื่อนล้อทุกวัน", "vent")[0] == "โดนเพื่อนล้อทุกวัน คงเจ็บมากเลยนะครับ")
+check("g3 ด่าตัวเอง -> ไม่เติม", A(["คงเหนื่อยนะครับ"], "โง่จริงๆ ทำอะไรก็พัง", "vent")[0] == "คงเหนื่อยนะครับ")
+check("g3 'เยอะมาก' ไม่ถูกตัดเหลือ 'เย'", A(["คงหนักใจนะครับ"], "เป็นหนี้บัตรเครดิตเยอะมาก", "vent")[0] == "เป็นหนี้บัตรเครดิตเยอะมาก คงหนักใจนะครับ")
+check("g3 'เมื่อเดือนที่แล้ว' ต้องอยู่ครบ", A(["คงใจหายนะครับ"], "ยายเสียเมื่อเดือนที่แล้ว", "vent")[0].startswith("ยายเสียเมื่อเดือนที่แล้ว"))
+check("g3 แก้ความเข้าใจ/ประโยคต่อเนื่อง -> ไม่เติม", A(["คงเหนื่อยนะครับ"], "ไม่ใช่พี่สาว น้องสาวต่างหาก", "vent")[0] == "คงเหนื่อยนะครับ"
+      and A(["คงเหนื่อยนะครับ"], "เพราะแม่กลัวไม่ปลอดภัย", "vent")[0] == "คงเหนื่อยนะครับ")
 check("เอ่ยถึงเรื่องแล้วไม่เติม", A(["แม่บ่นทุกวันคงเหนื่อยใจนะครับ"], "แม่บ่นทุกวันเรื่องติดเกม", "vent")[0] == "แม่บ่นทุกวันคงเหนื่อยใจนะครับ")
 check("คำถาม/ขอวิธีไม่เติม", A(["คงกังวลนะครับ"], "ไปหาจิตแพทย์แพงไหม", "vent")[0] == "คงกังวลนะครับ"
       and A(["คงกังวลนะครับ"], "พ่อกับแม่จะหย่ากันแล้ว", "advice")[0] == "คงกังวลนะครับ")
@@ -235,6 +263,41 @@ check("ถาม 'ตอนนี้คุณอยู่ที่ไหน' น
 check("ผู้ใช้พูดถึงหนีออกจากบ้าน -> ถามที่อยู่ได้",
       U.g2_no_where_q(["ตอนนี้คุณอยู่ที่ไหนครับ"], [{"sender": "user", "content": "หนีออกจากบ้านมาแล้ว"}]) == ["ตอนนี้คุณอยู่ที่ไหนครับ"])
 check("'ร้านอยู่ที่ไหนก็ได้' ไม่ใช่คำถามถึงผู้ใช้", U.g2_no_where_q(["ร้านอยู่ที่ไหนก็ได้"], H) == ["ร้านอยู่ที่ไหนก็ได้"])
+
+# ---- g3
+check("คำว่า 'รู้สึก' ซ้ำกันไม่นับว่าพูดถึงเรื่องแล้ว -> เติมเหตุการณ์",
+      A(["คงรู้สึกหดหู่ใจมากเลยนะครับ", "q"], "ดูไอจีเพื่อนแล้วรู้สึกว่าตัวเองแย่กว่าทุกคน", "vent")[0].startswith("ดูไอจีเพื่อน"))
+check("ค่าเริ่มต้น: ไม่ตัดคำอธิบายรัฐ/เอกชนของ LLM", len(U.g1_polish(["ถ้าเป็นโรงพยาบาลรัฐจะถูก แต่เอกชนแพงกว่าครับ", U.COST_LINE])) == 2)
+os.environ["G3_COST_DEDUP"] = "1"
+check("G3_COST_DEDUP=1 -> ตัดคำอธิบายรัฐ/เอกชนของ LLM ที่ซ้ำ",
+      U.g1_polish(["ถ้าเป็นโรงพยาบาลรัฐจะถูก แต่เอกชนแพงกว่าครับ", U.COST_LINE]) == [U.COST_LINE])
+os.environ.pop("G3_COST_DEDUP")
+K = U.g3_keep_question
+HU = [{"sender": "user", "content": "ทำงานมา 3 ปี หมดไฟมาก"}]
+check("ระบายแล้วไม่เหลือคำถาม -> ต่อคำถามเปิด", K(["คงเหนื่อยสะสมมานานนะครับ"], HU, "vent") == ["คงเหนื่อยสะสมมานานนะครับ", U.OPEN_Q])
+check("มีคำถามแบบ 'หรือ...ครับ' แล้ว -> ไม่ต่อ", K(["x", "เพิ่งเกิดครั้งแรกหรือเจอบ่อยแล้วครับ"], HU, "vent") == ["x", "เพิ่งเกิดครั้งแรกหรือเจอบ่อยแล้วครับ"])
+check("ผู้ใช้ขอแค่ระบาย -> ไม่ถาม", K(["x"], [{"sender": "user", "content": "ไม่ต้องแนะนำ แค่อยากระบาย"}], "vent") == ["x"])
+check("ไม่ใช่ตอนระบาย -> ไม่ถาม", K(["x"], HU, "advice") == ["x"])
+check("บอทเพิ่งถามประโยคนี้ -> ไม่ถามซ้ำ", K(["x"], HU + [{"sender": "ai", "content": U.OPEN_Q}], "vent") == ["x"])
+check("มีคำถาม 'เมื่อไหร่/ใคร' แล้ว -> ไม่ต่อ", K(["x", "เป็นแบบนี้มาตั้งแต่เมื่อไหร่ครับ"], HU, "vent") == ["x", "เป็นแบบนี้มาตั้งแต่เมื่อไหร่ครับ"]
+      and K(["x", "คนที่ล้อคุณเป็นใครครับ"], HU, "vent") == ["x", "คนที่ล้อคุณเป็นใครครับ"])
+check("มีคำถาม 'มาจากใครเป็นหลัก/กว่ากัน' แล้ว -> ไม่ต่อ", K(["x", "ความคาดหวังนี้มาจากใครเป็นหลักครับ"], HU, "vent")[-1] != U.OPEN_Q
+      and K(["x", "เรื่องไหนหนักใจกว่ากันครับ"], HU, "vent")[-1] != U.OPEN_Q)
+check("มีเบอร์สายด่วน (คำตอบวิกฤต) -> ไม่ต่อคำถามทั่วไป",
+      K(["x", "ถ้า 1323 สายไม่ว่าง ลองโทรซ้ำ หรือโทร 1669 ทันที ผมอยู่ตรงนี้นะครับ"], HU, "vent")[-1] != U.OPEN_Q)
+
+_o, _w = U.validate({"reply": [{"text": "ฟังแล้วคงเหนื่อยมากเลยนะครับ"}, "เล่าให้ผมฟังได้นะครับ"], "want": "vent", "new": [], "fix": [],
+                     "main": 0, "topic": "other"}, [{"sender": "user", "content": "เหนื่อยมาก"}], {})
+check("กล่องแบบ {'text': ...} -> ใช้ข้อความข้างใน", bool(_o) and _o["parts"][0] == "ฟังแล้วคงเหนื่อยมากเลยนะครับ", (_o, _w))
+
+# g3 สรุปผล 9Q ด้วย Gemini ลงท้าย "ครับ" (เดิมได้ "นะคะ")
+import backend.ai as AI2  # noqa: E402
+_fake9q = ('{"risk_label": "at_risk", "risk_probability": 0.4, "summary_text": "คะแนนของคุณอยู่ระดับปานกลางนะคะ", '
+           '"recommendation_text": ["พักผ่อนให้พอค่ะ"]}')
+with mock.patch.object(AI2, "_api_key", return_value="x"), mock.patch.object(AI2, "_call_gemini", return_value=_fake9q):
+    _r = AI2.analyze_assessment([{"question_no": 1, "question_text_th": "q", "option_value": 1}], 9, "moderate", False)
+check("9Q: นะคะ/ค่ะ -> ครับ แต่ 'คะแนน' ไม่เปลี่ยน", _r["summary_text"] == "คะแนนของคุณอยู่ระดับปานกลางนะครับ"
+      and "ครับ" in _r["recommendation_text"] and "ค่ะ" not in _r["recommendation_text"], _r)
 
 print(f"\nไม่ผ่าน {fails} ข้อ")
 sys.exit(1 if fails else 0)

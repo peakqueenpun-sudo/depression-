@@ -535,17 +535,25 @@ def _ollama_backup_ok() -> bool:
 
 
 def _gemini_then_ollama(system: str, prompt: str, temperature: float, num_predict: int | None, timeout: float | None) -> dict:
-    t = int(timeout or float(os.environ.get("GEMINI_TIMEOUT", "20")))
+    total = float(timeout or float(os.environ.get("GEMINI_TIMEOUT", "20")))
+    backup = _ollama_backup_ok()
+    # g3 มีตัวสำรอง -> ให้ Gemini ไม่เกิน GEMINI_TIMEOUT_WITH_BACKUP (15 วิ) แล้วเหลือเวลาให้ Ollama
+    #    (เดิม Gemini 25 วิ + Ollama อีก 25 วิ ผู้ใช้อาจรอเกือบนาที)
+    t = min(total, float(os.environ.get("GEMINI_TIMEOUT_WITH_BACKUP", "15"))) if backup else total
+    t0 = time.time()
     try:
         from .ai import _call_gemini
         text = _call_gemini(system, [{"role": "user", "parts": [{"text": prompt}]}], max_tokens=2048,
-                            temperature=temperature, timeout=t, json_mode=True)
-    except (TimeoutError, OSError) as err:  # GeminiExhausted / GeminiBlocked เป็น OSError ด้วย
+                            temperature=temperature, timeout=int(max(3, t)), json_mode=True)
+        m = re.search(r"\{[\s\S]*\}", text)
+        return json.loads(m.group(0) if m else text)
+    except (TimeoutError, OSError, ValueError) as err:  # GeminiExhausted / GeminiBlocked เป็น OSError, JSON เสีย = ValueError
         if not _ollama_backup_ok():
             raise
         print(f"Gemini ใช้ไม่ได้ ({type(err).__name__}) -> ใช้ Ollama บนคอมแทน")
+        left = max(float(os.environ.get("OLLAMA_MIN_BACKUP_TIMEOUT", "10")), total - (time.time() - t0))
         try:
-            out = call_ollama_json(system, prompt, temperature=temperature, timeout=timeout, num_predict=num_predict)
+            out = call_ollama_json(system, prompt, temperature=temperature, timeout=left, num_predict=num_predict)
         except Exception as err2:  # noqa: BLE001
             if _outage(err2):
                 _mark_down(err2)
@@ -553,8 +561,6 @@ def _gemini_then_ollama(system: str, prompt: str, temperature: float, num_predic
         _ollama.update(last_ok=time.time(), down_until=0.0, fails=0, last_error="")
         _ollama["fallback_calls"] += 1
         return out
-    m = re.search(r"\{[\s\S]*\}", text)
-    return json.loads(m.group(0) if m else text)
 
 
 def call_llm_json(prov: str, system: str, prompt: str, temperature: float = TEMPERATURE,

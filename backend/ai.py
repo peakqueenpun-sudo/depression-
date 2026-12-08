@@ -233,6 +233,12 @@ def _as_text(value) -> str:
     return str(value).strip() if value is not None else ""
 
 
+def _krab(text: str) -> str:
+    """g3 เปลี่ยน ค่ะ/คะ ท้ายคำเป็น ครับ (ไม่แตะ "คะแนน")"""
+    text = re.sub(r"ค่ะ", "ครับ", text)
+    return re.sub(r"คะ(?=\s|$|[?!.,)\]])", "ครับ", text)
+
+
 def _analyze_with_gemini(answers, total_score, severity_level, self_harm_risk_flag) -> dict:
     answers_text = "\n".join(
         f"ข้อ {a['question_no']}: {a['question_text_th']} → ตอบระดับ {a['option_value']}/3" for a in answers
@@ -243,7 +249,8 @@ def _analyze_with_gemini(answers, total_score, severity_level, self_harm_risk_fl
         "และให้คำแนะนำการดูแลตนเองเบื้องต้นที่ปลอดภัย ห้ามวินิจฉัยโรคหรือจ่ายยา\n"
         'ตอบกลับเป็น JSON เท่านั้นตามรูปแบบ: {"risk_label": "low_risk|at_risk|high_risk", '
         '"risk_probability": 0-1, "summary_text": "...", "recommendation_text": "..."}\n'
-        "ทุกข้อความเป็นภาษาไทย (summary_text ~2-3 ประโยค, recommendation_text เป็นคำแนะนำ 3-5 ข้อ)"
+        "ทุกข้อความเป็นภาษาไทย (summary_text ~2-3 ประโยค, recommendation_text เป็นคำแนะนำ 3-5 ข้อ) "
+        "ลงท้ายด้วย \"ครับ\" เท่านั้น ห้ามใช้ \"ค่ะ/คะ\""  # g3 ให้ตรงกับบอทที่พูด "ครับ"
     )
     user = (
         f"คะแนนรวม: {total_score}/27\n"
@@ -261,6 +268,7 @@ def _analyze_with_gemini(answers, total_score, severity_level, self_harm_risk_fl
     if not isinstance(parsed, dict):
         raise ValueError("Gemini ไม่ได้ตอบเป็น JSON object")
     summary, reco = _as_text(parsed.get("summary_text")), _as_text(parsed.get("recommendation_text"))
+    summary, reco = _krab(summary), _krab(reco)  # g3 Gemini ชอบลงท้าย "นะคะ" แต่บอทพูด "ครับ"
     if not summary or not reco:
         raise ValueError("Gemini ตอบไม่มีสรุปหรือคำแนะนำ")
     label = parsed.get("risk_label")
