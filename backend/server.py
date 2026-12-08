@@ -1100,6 +1100,10 @@ def run_server(port: int = 4000):
         from .select_adapt import ollama_startup_check
         print(f"🦙 แชทใช้ Ollama: {os.environ.get('OLLAMA_MODEL', 'gemma4:26b')} ที่ {os.environ.get('OLLAMA_URL', 'http://localhost:11434')}")
         threading.Thread(target=ollama_startup_check, daemon=True).start()
+    if llm_provider() == "gemini":  # g1 บอกจำนวนคีย์/โมเดล (ไม่พิมพ์คีย์) ไม่เรียก Gemini ตอนเปิดเครื่อง จะได้ไม่เปลืองโควตา
+        from . import gemini_pool
+        fb = "Ollama -> ระบบกฎ" if os.environ.get("LLM_FALLBACK", "").strip().lower() == "ollama" else "ระบบกฎ"
+        print(f"✨ แชทใช้ Gemini: {len(gemini_pool.keys())} คีย์ โมเดล {', '.join(gemini_pool.models())} (หมดโควตา -> {fb})")
     print(f"💬 แชทบอทเวอร์ชัน: {CHATBOT_BUILD} (ตอบไม่เกิน {MAX_BUBBLES} กล่องต่อครั้ง)")
     try:
         server.serve_forever()

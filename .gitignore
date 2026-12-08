@@ -4,3 +4,4 @@ __pycache__/
 .env
 tools/cache/
 ollama_gate_key.txt
+gemini_keys.txt

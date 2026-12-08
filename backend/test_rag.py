@@ -7,6 +7,7 @@ from . import ai, rag_engine
 
 # v39: ชุดนี้ทดสอบเส้นทางแบบ v38 (RAG_MODE=v38) ตามเดิมทุกข้อ ส่วน v39 อยู่ท้ายไฟล์ (test_rag_v39)
 os.environ["RAG_MODE"] = "v38"
+os.environ["CHAT_MODE"] = "v46"  # g1: Gemini ใช้เส้นทาง v47 เป็นค่าเริ่มต้นแล้ว ไฟล์นี้ทดสอบเส้นทาง v38 แบบเดิม
 os.environ.pop("LLM_PROVIDER", None)
 ok = True
 

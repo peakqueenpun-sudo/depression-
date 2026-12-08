@@ -447,6 +447,11 @@ def ollama_status() -> dict:
     from .ai import llm_provider
     prov = llm_provider()
     out = {"provider": prov, "fallback": "gemini" if _fallback_ok() else "rule"}
+    if prov == "gemini":  # g1
+        from . import gemini_pool
+        out["fallback"] = "ollama -> rule" if os.environ.get("LLM_FALLBACK", "").strip().lower() == "ollama" else "rule"
+        out["gemini"] = gemini_pool.status()
+        return out
     if prov != "ollama":
         return out
     now = time.time()
@@ -514,7 +519,40 @@ def warm_async() -> str:
 def _call_gemini_json(system: str, prompt: str, temperature: float) -> dict:
     from .ai import _call_gemini
     text = _call_gemini(system, [{"role": "user", "parts": [{"text": prompt}]}], max_tokens=2048,
-                        temperature=temperature, timeout=int(os.environ.get("GEMINI_TIMEOUT", "20")))
+                        temperature=temperature, timeout=int(os.environ.get("GEMINI_TIMEOUT", "20")), json_mode=True)
+    m = re.search(r"\{[\s\S]*\}", text)
+    return json.loads(m.group(0) if m else text)
+
+
+# ---------------------------------------------------------------------
+# g1 ใช้ Gemini เป็นตัวหลัก แล้วใช้ Ollama บนคอมเป็นตัวสำรอง (LLM_FALLBACK=ollama + OLLAMA_URL)
+#   Gemini โควตาหมดทุกคีย์ / ตัวกรองไม่ตอบ / ล่ม -> ลอง Ollama (ถ้าไม่ได้พักอยู่) -> ไม่ได้อีก = ระบบกฎตอบ
+#   ไม่ตั้ง = Gemini ไม่ได้ก็ใช้ระบบกฎเลย (ข้อความไม่ออกไปไหนเพิ่ม)
+# ---------------------------------------------------------------------
+def _ollama_backup_ok() -> bool:
+    return (os.environ.get("LLM_FALLBACK", "").strip().lower() == "ollama" and bool(os.environ.get("OLLAMA_URL", "").strip())
+            and time.time() >= _ollama["down_until"])
+
+
+def _gemini_then_ollama(system: str, prompt: str, temperature: float, num_predict: int | None, timeout: float | None) -> dict:
+    t = int(timeout or float(os.environ.get("GEMINI_TIMEOUT", "20")))
+    try:
+        from .ai import _call_gemini
+        text = _call_gemini(system, [{"role": "user", "parts": [{"text": prompt}]}], max_tokens=2048,
+                            temperature=temperature, timeout=t, json_mode=True)
+    except (TimeoutError, OSError) as err:  # GeminiExhausted / GeminiBlocked เป็น OSError ด้วย
+        if not _ollama_backup_ok():
+            raise
+        print(f"Gemini ใช้ไม่ได้ ({type(err).__name__}) -> ใช้ Ollama บนคอมแทน")
+        try:
+            out = call_ollama_json(system, prompt, temperature=temperature, timeout=timeout, num_predict=num_predict)
+        except Exception as err2:  # noqa: BLE001
+            if _outage(err2):
+                _mark_down(err2)
+            raise
+        _ollama.update(last_ok=time.time(), down_until=0.0, fails=0, last_error="")
+        _ollama["fallback_calls"] += 1
+        return out
     m = re.search(r"\{[\s\S]*\}", text)
     return json.loads(m.group(0) if m else text)
 
@@ -542,6 +580,8 @@ def call_llm_json(prov: str, system: str, prompt: str, temperature: float = TEMP
             print("✅ Ollama กลับมาตอบได้แล้ว")
         _ollama.update(last_ok=time.time(), down_until=0.0, fails=0, last_error="")
         return out
+    if prov == "gemini":
+        return _gemini_then_ollama(system, prompt, temperature, num_predict, timeout)
     from .ai import _call_gemini
     text = _call_gemini(system, [{"role": "user", "parts": [{"text": prompt}]}], max_tokens=2048,
                         temperature=temperature, timeout=int(os.environ.get("GEMINI_TIMEOUT", "20")))

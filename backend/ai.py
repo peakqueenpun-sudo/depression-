@@ -59,7 +59,8 @@ def _api_key() -> str:
         return _claude_key()
     if _use_openrouter():
         return _openrouter_key()
-    return os.environ.get("GEMINI_API_KEY", "").strip()
+    from .gemini_pool import keys
+    return (keys() or [""])[0]  # g1: GEMINI_API_KEYS / GEMINI_KEYS_FILE (หลายคีย์) หรือ GEMINI_API_KEY
 
 
 def _model() -> str:
@@ -67,7 +68,8 @@ def _model() -> str:
         return os.environ.get("CLAUDE_MODEL", "claude-haiku-5-5")
     if _use_openrouter():
         return os.environ.get("OPENROUTER_MODEL", "anthropic/claude-haiku-5.5")
-    return os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+    from .gemini_pool import model
+    return model()  # g1: GEMINI_MODELS / GEMINI_MODEL (ค่าเริ่มต้น gemini-3.5-flash-lite โควตาฟรีมากกว่า)
 
 
 def ai_mode() -> str:
@@ -186,7 +188,8 @@ def _call_claude(system: str, contents: list[dict], max_tokens: int, temperature
     return text
 
 
-def _call_gemini(system: str, contents: list[dict], max_tokens: int, temperature: float = 0.7, timeout: int = 30) -> str:
+def _call_gemini(system: str, contents: list[dict], max_tokens: int, temperature: float = 0.7, timeout: int = 30,
+                 json_mode: bool = False) -> str:
     if _use_claude():  # ตั้ง LLM_PROVIDER=claude -> ส่งไป Claude แทน (ฟังก์ชันอื่นไม่ต้องแก้)
         return _call_claude(system, contents, max_tokens, temperature, timeout)
     if _use_openrouter():  # ตั้ง LLM_PROVIDER=openrouter -> ส่งไป OpenRouter แทน
@@ -194,38 +197,15 @@ def _call_gemini(system: str, contents: list[dict], max_tokens: int, temperature
     # temperature สูง = คำตอบสุ่ม/หลากหลายขึ้น (เหมาะกับแชทที่อยากให้ฟังดูเป็นธรรมชาติ ไม่พูดซ้ำเดิม)
     # temperature ต่ำ = คำตอบนิ่ง/คาดเดาได้มากขึ้น (เหมาะกับงานที่ต้องการโครงสร้างแน่นอน เช่น การตอบเป็น JSON)
     # topP/topK ช่วยจำกัดขอบเขตคำที่โมเดลจะสุ่มเลือกต่อไป ไม่ให้หลุดจนคำตอบแปลกเกินไป
-    url = f"{GEMINI_URL_TEMPLATE.format(model=_model())}?key={_api_key()}"
+    # g1: ส่งผ่าน gemini_pool (หลายคีย์ + พักคีย์ที่โควตาหมด) คีย์อยู่ในหัวข้อ ไม่อยู่ใน URL
+    from . import gemini_pool
     # ความเป็นส่วนตัว: ตัดเบอร์โทร อีเมล ชื่อโรงเรียน ฯลฯ ออกจากข้อความทุกครั้งก่อนส่งออกนอกเครื่อง (ดู privacy.py)
     contents = [{**c, "parts": [{**p, "text": scrub(p["text"])} if "text" in p else p for p in c.get("parts", [])]}
                 for c in contents]
-    payload = json.dumps(
-        {
-            "contents": contents,
-            "systemInstruction": {"parts": [{"text": system}]},
-            "generationConfig": {
-                "maxOutputTokens": max_tokens,
-                "temperature": temperature,
-                "topP": 0.95,
-                "topK": 40,
-            },
-        }
-    ).encode("utf-8")
-
-    req = urllib.request.Request(
-        url,
-        data=payload,
-        method="POST",
-        headers={"content-type": "application/json"},
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        body = json.loads(resp.read().decode("utf-8"))
-
-    cand = body["candidates"][0]
-    # รวมทุก part (ข้าม part ที่เป็น "thought" ของโมเดลที่คิดก่อนตอบ) ไม่ใช่เอาแค่ part แรก
-    parts = cand.get("content", {}).get("parts", [])
-    text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
-    # ถ้าโดนตัดเพราะ token หมด ให้ตัดเหลือถึงท้ายประโยคสุดท้ายที่จบสมบูรณ์ ดีกว่าให้ขาดกลางคำ
-    if cand.get("finishReason") == "MAX_TOKENS":
+    body = gemini_pool.generate(system, contents, max_tokens, temperature, timeout, json_mode=json_mode)
+    text, finish = gemini_pool.text_of(body)
+    # ถ้าโดนตัดเพราะ token หมด ให้ตัดเหลือถึงท้ายประโยคสุดท้ายที่จบสมบูรณ์ ดีกว่าให้ขาดกลางคำ (JSON ไม่ตัด ให้ผู้เรียกกู้เอง)
+    if finish == "MAX_TOKENS" and not json_mode:
         print("คำเตือน: Gemini ตอบถูกตัดเพราะ maxOutputTokens หมด — ลองเพิ่มค่า max_tokens")
         cut = max(text.rfind(c) for c in ("?", "!", "ๆ ", "\n", " ", "ะ", "นะ"))
         if cut > len(text) * 0.5:

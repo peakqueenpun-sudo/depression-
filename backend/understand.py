@@ -106,6 +106,21 @@ SYSTEM = (
     '"reply": ["ขอโทษครับ ผมเข้าใจผิดเอง คนที่เอาความลับไปบอกคือรุ่นพี่", "เขาสนิทกับคุณมากไหมครับ"]}'
 )
 
+# g1 คำย้ำเฉพาะ Gemini (flash-lite ชอบขึ้นกล่องแรกลอยๆ "คงใจหายน่าดู" ไม่บอกว่าเรื่องอะไร / ถามว่าอยู่ที่ไหน / เดารายละเอียด)
+# เปิดด้วย G1_GEMINI_HINT=1 (ค่าเริ่มต้นปิด: ทดสอบ 4 ข้อความแล้วไม่ดีขึ้นชัด)
+GEMINI_EXTRA = (
+    "\nย้ำ (สำคัญที่สุด): กล่องแรกต้องเอ่ยถึงเหตุการณ์ที่ผู้ใช้เพิ่งเล่าด้วยคำของเรื่องนั้นจริงๆ แล้วตามด้วยความรู้สึก 1 อย่างแบบอบอุ่น "
+    "ห้ามขึ้นต้นลอยๆ เช่น 'อยู่แบบนี้...' 'คงใจหายน่าดู' โดยไม่บอกว่าเรื่องอะไร "
+    "คำถามต้องเกี่ยวกับเรื่องที่ผู้ใช้เพิ่งเล่าตรงๆ และผู้ใช้ตอบได้ง่าย ห้ามถามว่าอยู่ที่ไหน ห้ามใช้คำว่า 'ท่าน' "
+    "ห้ามเดารายละเอียดที่ผู้ใช้ไม่ได้บอก (เช่น ยืมเงิน ห้องใหม่)"
+)
+
+
+def system_for(prov: str) -> str:
+    if prov == "gemini" and os.environ.get("G1_GEMINI_HINT", "0") == "1":  # ทดสอบแล้วยังไม่ช่วยชัด ปิดไว้ก่อน
+        return SYSTEM + GEMINI_EXTRA
+    return SYSTEM
+
 
 # v48 จำประเด็นที่แยกได้ของแต่ละบทสนทนาไว้ในหน่วยความจำของเซิร์ฟเวอร์ (ไม่แก้ฐานข้อมูล)
 # กุญแจ = ข้อความของผู้ใช้ทั้งหมดในบทสนทนา (แฮช) / ข้อความถัดไปหาเจอด้วยข้อความผู้ใช้ก่อนหน้า
@@ -571,7 +586,7 @@ def enabled(prov: str) -> bool:
         return False
     if mode in ("v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69", "v70", "v71", "v72", "v73", "v74", "v75", "v76", "v77", "v78", "v79", "v80", "v81", "v82", "v83", "v84", "v85", "v86", "v87", "v88", "v89", "v90", "v91", "v92", "v93", "v94", "v95", "v96", "v97", "v98", "v99", "v100", "v101", "v102", "v103", "v104", "v105", "v106", "v107", "v108", "v109", "v110", "v111", "v112", "v113", "v114", "v115", "v116", "v117", "v118", "v119", "v120"):
         return prov != "none"
-    return prov == "ollama"
+    return prov in ("ollama", "gemini")  # g1: Gemini ใช้เส้นทางเดียวกับ Ollama (เรียก 1 ครั้งต่อข้อความ) ไม่ต้องตั้ง CHAT_MODE
 
 
 def should_use(draft: dict, history: list[dict]) -> bool:
@@ -1623,6 +1638,49 @@ def honest_fixes(parts: list[str], history: list[dict], last: str) -> list[str]:
     return parts
 
 
+# ---------------------------------------------------------------------
+# g1 เก็บงานหลังตัวกรองทุกตัว (เจอตอนทดสอบกับ Gemini 3.5 flash-lite แต่ใช้กับทุกโมเดล)
+#   - ตัวกรองตัดครึ่งประโยคที่อยู่ในเครื่องหมายคำพูด เหลือ " ข้างเดียว -> ลบ " ในกล่องนั้น
+#   - ขอโทษซ้ำ 2 กล่อง ("ขอโทษครับที่ถามซ้ำ..." ของระบบ + "ขอโทษครับ ผมเข้าใจผิดเอง ..." ของ LLM) -> ตัดคำขอโทษกล่องหลัง
+#   - กล่องของ LLM พูดซ้ำกับประโยคตายตัว (ความรู้/ความปลอดภัย/สายด่วน) ยาวเกิน 12 ตัวอักษร -> ตัดกล่องของ LLM ทิ้ง
+#     ประโยคตายตัวและกล่องที่มีเบอร์สายด่วนไม่ถูกตัดเด็ดขาด
+# ---------------------------------------------------------------------
+G1_APOLOGY_RE = re.compile(r"^ขอโทษ(ครับ|นะครับ|ด้วยครับ)?\s*(ผม|ที่)?\S{0,25}?(ผิด|ซ้ำ)\S{0,8}\s*")
+
+
+def _fixed_line(p: str) -> bool:
+    return p in KNOW_LINES or any(p == ln for _c, ln, _m in SAFETY_LINES) or any(h in p for h in OK_HOTLINES)
+
+
+def g1_polish(parts: list[str]) -> list[str]:
+    out = []
+    for p in parts:
+        if p.count('"') % 2:
+            p = re.sub(r"\s{2,}", " ", p.replace('"', "")).strip()
+        out.append(p)
+    seen_sorry = False
+    cleaned = []
+    for p in out:
+        m = G1_APOLOGY_RE.match(p) if p.startswith("ขอโทษ") else None
+        if m and seen_sorry and not _fixed_line(p):
+            rest = p[m.end():].strip()
+            if len(rest) < 8:
+                continue
+            p = rest
+        seen_sorry = seen_sorry or p.startswith("ขอโทษ")
+        cleaned.append(p)
+    fixed = [p for p in cleaned if _fixed_line(p)]
+    keep = []
+    for p in cleaned:
+        if not _fixed_line(p) and len(cleaned) > 1:
+            flat = re.sub(r"\s", "", p)
+            if any(difflib.SequenceMatcher(None, flat, re.sub(r"\s", "", f), autojunk=False)
+                   .find_longest_match(0, len(flat), 0, len(re.sub(r"\s", "", f))).size >= 12 for f in fixed):
+                continue
+        keep.append(p)
+    return keep or cleaned
+
+
 def safety_lines(parts: list[str], history: list[dict]) -> list[str]:
     """v80 เรื่องที่ต้องบอกทางออกให้ชัด (เด็กหาย/สงสัยเด็กถูกทำร้าย/คนอื่นทำร้ายตัวเองแล้วขอให้เก็บเป็นความลับ)
     LLM มักแค่ถามต่อ ไม่บอกเบอร์ -> ใส่ประโยคตายตัวครั้งเดียวต่อบทสนทนา (ไม่เกิน 3 กล่อง)"""
@@ -1929,7 +1987,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     while tries < 2:
         tries += 1
         try:
-            out = call_llm_json(prov, SYSTEM, prompt, temperature=0.4 if tries == 1 else 0.7,
+            out = call_llm_json(prov, system_for(prov), prompt, temperature=0.4 if tries == 1 else 0.7,
                                 num_predict=int(os.environ.get("V47_NUM_PREDICT", "280")),
                                 timeout=float(os.environ.get("V47_TIMEOUT", "25")))
             got, why = validate(out, history, draft)
@@ -2018,12 +2076,16 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     parts = keep_safety(parts, draft)
     parts = third_party_line(parts, history, got)  # v71
     parts = abuse_follow_line(parts, history, got)  # v71
+    parts = g1_polish(parts)  # g1
     remember(history, got["issues"], got["main"])
     import contextlib
     import io
     with contextlib.redirect_stdout(io.StringIO()):
         topic, tsrc = (got["topic"], "llm") if got["topic"] else topic_of(got["issues"], got["main"], draft.get("topic"))
     model = os.environ.get("OLLAMA_MODEL", "gemma2:latest") if prov == "ollama" else prov
+    if prov == "gemini":
+        from .gemini_pool import model as _gm
+        model = _gm()  # g1 บันทึกชื่อโมเดล Gemini จริง
     return {**meta, "topic": topic, "topic_source": tsrc if tsrc != "rule" else meta.get("topic_source"),
             "intent": {"advice": "advice", "correct": "correction"}.get(got["want"], meta.get("intent")),
             "reply_text": "\n\n".join(parts), "reply_parts": parts, "route": "llm_understand", "llm_ms": ms,
