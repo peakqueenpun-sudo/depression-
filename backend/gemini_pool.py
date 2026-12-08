@@ -137,7 +137,7 @@ def _err_info(code: int, body: str) -> tuple[str, float]:
     if code == 404:
         return "model", 6 * 3600.0  # ชื่อโมเดลผิด/ถูกยกเลิก
     if code >= 500:
-        return "server", 10.0
+        return "server", 5.0  # Google ล้นเป็นพักๆ: พักสั้น แล้วให้ข้อความถัดไปลองใหม่
     return "other", 0.0
 
 

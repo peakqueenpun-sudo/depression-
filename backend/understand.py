@@ -1652,6 +1652,51 @@ def _fixed_line(p: str) -> bool:
     return p in KNOW_LINES or any(p == ln for _c, ln, _m in SAFETY_LINES) or any(h in p for h in OK_HOTLINES)
 
 
+G2_VAGUE_OPEN_RE = re.compile(r"^(คง|อยู่แบบนี้|ฟังแล้ว|ได้ยินแบบนี้|แบบนี้|มันคง|เรื่องนี้คง|เป็นใครก็)")
+G2_NOT_EVENT_RE = re.compile(r"\?|ไหม|ยังไง|อย่างไร|ทำไง|ควร|ได้มั้ย|หรือเปล่า|ช่วย|ขอ|ครับ|ค่ะ|คะ|555|ขอบคุณ")
+
+
+G2_WHERE_Q_RE = re.compile(r"(ตอนนี้\s?(คุณ)?|คุณ)(กำลัง)?อยู่ที่ไหน(ครับ|คะ)?\s?")
+G2_DANGER_RE = re.compile(r"ปลอดภัย|หนีออก|ไล่ออก|ออกจากบ้าน|ข้างนอก|หลงทาง|ตีกัน|ทำร้าย|ทุบ|ตาม(มา)?|นอนที่ไหน|ไม่มีที่")
+
+
+def g2_no_where_q(parts: list[str], history: list[dict]) -> list[str]:
+    """g2 Gemini ถาม "ตอนนี้คุณอยู่ที่ไหนครับ" หลังผู้ใช้เล่าเรื่องพ่อแม่หย่า (ไม่เกี่ยวกับเรื่อง) -> ตัดคำถามนั้น
+    เว้นแต่ผู้ใช้พูดถึงความไม่ปลอดภัย/ออกจากบ้าน (ตอนนั้นถามที่อยู่มีเหตุผล)"""
+    if G2_DANGER_RE.search(" ".join(history_users(history)[-3:])):
+        return parts
+    out = []
+    for p in parts:
+        if G2_WHERE_Q_RE.search(p) and not any(h in p for h in OK_HOTLINES):
+            rest = G2_WHERE_Q_RE.sub("", p).strip()
+            rest = re.sub(r"^(แล้ว|และ)\s*", "", rest)
+            p = rest if len(rest) >= 8 else OPEN_Q
+        out.append(p)
+    return out
+
+
+def g2_anchor(parts: list[str], last: str, want: str) -> list[str]:
+    """g2 กล่องแรกพูดลอยๆ ("คงใจหายและช็อกน่าดูเลยนะครับ") ไม่บอกว่าเรื่องอะไร (เจอกับ Gemini flash-lite บ่อย)
+    -> เติมเหตุการณ์จากข้อความสั้นของผู้ใช้ไว้หน้า ("พ่อกับแม่จะหย่ากันแล้ว คงใจหาย...") แบบที่ Ollama ตอบ
+    เฉพาะตอนระบาย ข้อความผู้ใช้สั้น (ไม่เกิน 32 ตัวอักษร) เป็นเหตุการณ์ (ไม่ใช่คำถาม/คำขอ) และกล่องแรกไม่มีคำของเรื่องเลย"""
+    if not parts or want != "vent" or os.environ.get("G2_ANCHOR", "1") == "0":
+        return parts
+    ev = re.sub(r"\s+", " ", last.strip())
+    if not (6 <= len(ev) <= 45) or G2_NOT_EVENT_RE.search(ev) or re.search(r"[A-Za-z]{3,}", ev):
+        return parts
+    first = parts[0]
+    if not G2_VAGUE_OPEN_RE.match(first):
+        return parts
+    a, b = re.sub(r"\s", "", ev), re.sub(r"\s", "", first)
+    if difflib.SequenceMatcher(None, a, b, autojunk=False).find_longest_match(0, len(a), 0, len(b)).size >= 5:
+        return parts  # พูดถึงเรื่องแล้ว ("แล้ว" 4 ตัวอักษรไม่นับ)
+    ev = re.sub(r"^(เรา|ฉัน|หนู|ผม)(โดน|ถูก)", r"\2", ev)
+    ev = re.sub(r"เรา(?!ะ)|ฉัน|หนู(?=โดน|ถูก|ไม่|อยาก|เป็น|กับ)", "คุณ", ev)
+    ev = re.sub(r"(แล้ว|อ่ะ|อะ|เลย|จัง|มาก)+$", "", ev).strip()
+    new = f"{ev} {first}"
+    return [new] + parts[1:] if len(new) <= 130 else parts
+
+
 def g1_polish(parts: list[str]) -> list[str]:
     out = []
     for p in parts:
@@ -2076,6 +2121,8 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     parts = keep_safety(parts, draft)
     parts = third_party_line(parts, history, got)  # v71
     parts = abuse_follow_line(parts, history, got)  # v71
+    parts = g2_anchor(parts, last, got["want"])  # g2
+    parts = g2_no_where_q(parts, history)  # g2
     parts = g1_polish(parts)  # g1
     remember(history, got["issues"], got["main"])
     import contextlib
