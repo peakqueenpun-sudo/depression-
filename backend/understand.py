@@ -830,6 +830,21 @@ QUESTION_RE = re.compile(r"ไหม|มั้ย|อะไร|ยังไง|�
 PARTICLE_ONLY_RE = re.compile(r"^(เลย|นะ|ครับ|ค่ะ|จริงๆ|มากๆ|มาก|ด้วย)+$")
 
 
+G3_RECALL_RE = re.compile(r"จำ.{0,20}ได้(ไหม|มั้ย|ป่ะ|รึเปล่า|หรือเปล่า)|ทวน(ให้|หน่อย|อีก)|(เล่า|บอก|พูด)(ไป)?ว่า(อะไร|ไง)|เมื่อกี้.{0,12}อะไร")
+
+
+def _g3_repair_fragment(q: str) -> str:
+    """ซ่อมครึ่งประโยคที่เหลือหลังตัดส่วนซ้ำ ให้เป็นประโยครับรู้ความรู้สึกที่ยืนเองได้ ซ่อมไม่ได้คืน "" (ปิดได้ด้วย G3_REPAIR=0)"""
+    if os.environ.get("G3_REPAIR", "1") == "0" or QUESTION_RE.search(q):
+        return ""
+    r = re.sub(r"^(แถม|และ|แล้วก็|ซึ่ง)\s*", "", q)
+    if re.match(r"(มัน)?(คง)?(จะ)?ทำให้(?!ผม)", r):
+        r = "เรื่องนี้คง" + re.sub(r"^(มัน)?(คง)?(จะ)?", "", r)
+    if FRAGMENT_START_RE.search(r) or len(r.replace(" ", "")) < 15 or not re.search(r"รู้สึก|ใจ|เครียด|กังวล|เหนื่อย|เสียใจ|เจ็บ|อาย|กลัว|ท้อ|หนัก", r):
+        return ""
+    return r
+
+
 def _drop_repeats(parts: list[str], history: list[dict]) -> list[str]:
     """ตัดท่อน (คั่นด้วยช่องว่าง) ที่ซ้ำกับที่บอทเคยพูดไปแล้วยาวเกิน REPEAT_CHARS ตัวอักษร (ปัญหาเดิม: สรุปเรื่องซ้ำทุกรอบ)"""
     said = [m["content"].replace(" ", "") for m in history if m["sender"] == "ai"]
@@ -860,7 +875,11 @@ def _drop_repeats(parts: list[str], history: list[dict]) -> list[str]:
         if q != p and q and not CUT_END_RE.search(q) and not QUESTION_RE.search(q):
             q += "นะครับ"
         if q != p and FRAGMENT_START_RE.search(q):
-            continue  # ตัดส่วนซ้ำแล้วเหลือครึ่งประโยค -> ทิ้งทั้งกล่อง
+            _lu = next((m["content"] for m in reversed(history) if m["sender"] == "user"), "")
+            q = "" if G2_NOT_EVENT_RE.search(_lu) else _g3_repair_fragment(q)  # g3 เฉพาะตอนเล่า (ถาม/ขอวิธี -> ทิ้งเหมือนเดิม)
+            if not q:
+                continue  # ตัดส่วนซ้ำแล้วเหลือครึ่งประโยค -> ทิ้งทั้งกล่อง
+            # "ทำให้คุณรู้สึกเหนื่อยใจ..." -> "เรื่องนี้คงทำให้คุณ..." (เดิมทิ้งทั้งกล่อง เหลือแต่คำถาม 30 ใน ~880)
         if len(q.replace(" ", "")) >= 12:
             out.append(q)
     return out
@@ -954,6 +973,7 @@ def _bubble_problem(p: str, users: str, base: str, said: str) -> str:
                 continue  # v93
             return f"มีคำต้องห้าม: {phrase}"
     nums = _phone_like_numbers(p) - _phone_like_numbers(users) - _phone_like_numbers(base)
+    nums -= _phone_like_numbers(said)  # g3 เบอร์ที่บอทให้ไปแล้วในบทสนทนานี้ (เช่น 1441 จากประโยคตายตัวเรื่องโดนหลอก) ถามต่อได้
     if nums - OK_HOTLINES:  # v74 เดิมอนุญาตแค่ 1323 -> คำแนะนำ 1663 (ท้องไม่พร้อม) ที่ถูกต้องถูกตัดทิ้ง
         return f"มีเบอร์ที่ไม่ได้อนุญาต: {sorted(nums)}"
     if HUMAN_CLAIM_RE.search(p):
@@ -1026,7 +1046,9 @@ def validate(out, history: list[dict], draft: dict) -> tuple[dict | None, str]:
     for w in STIFF_WORDS:
         parts = [" ".join(p.replace(w, "").split()) for p in parts]
     parts = [q.strip() for p in parts for q in p.split(" / ") if q.strip()]  # ลอกรูปแบบ "กล่อง / กล่อง" ของแนวทางมา -> แยกกล่อง
-    parts = _drop_repeats(parts, history)
+    _last_u = next((m["content"] for m in reversed(history) if m["sender"] == "user"), "")
+    if not G3_RECALL_RE.search(_last_u):  # g3 ผู้ใช้ขอให้ทวน ("จำได้ไหมว่าเขาบอกว่าอะไร") -> ต้องพูดซ้ำได้ (เดิมตัดจนเหลือ "เรื่องที่เล่ามาทั้งหมดคือนะครับ")
+        parts = _drop_repeats(parts, history)
     if not parts:
         return None, "พูดซ้ำกับที่บอทเคยพูดทั้งหมด"
     user_msgs = history_users(history)  # v72 แก้ "เเ" -> "แ"
@@ -1732,9 +1754,8 @@ def g3_keep_question(parts: list[str], history: list[dict], want: str) -> list[s
     users = history_users(history)
     if G3_NO_Q_RE.search(" ".join(users[-3:])):
         return parts
-    recent_ai = " ".join(m["content"] for m in history[-6:] if m["sender"] == "ai")
-    if OPEN_Q in recent_ai:
-        return parts
+    if any(OPEN_Q in m["content"] for m in history if m["sender"] == "ai"):
+        return parts  # g3 คำถามเปิดนี้ใช้ได้ครั้งเดียวต่อบทสนทนา (รอบแรกเจอซ้ำ 3 บทสนทนา)
     return parts + [OPEN_Q]
 
 
