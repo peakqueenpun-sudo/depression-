@@ -534,7 +534,18 @@ def _ollama_backup_ok() -> bool:
             and time.time() >= _ollama["down_until"])
 
 
+_src = threading.local()  # g5 ใครตอบคำเรียกล่าสุดของเธรดนี้ ("gemini" / "")
+# g5 ระบบแบบย่อเขียนไว้สำหรับ Gemini; ถ้าตกไปใช้ Ollama สำรอง ให้ gemma ได้ระบบฉบับเต็ม (ฉบับย่อทำให้ gemma วนคำบ่อยกว่า)
+# understand.py ลงทะเบียน {ระบบย่อ: ระบบเต็ม} ไว้ที่นี่
+OLLAMA_SYSTEM_FOR: dict[str, str] = {}
+
+
+def last_source() -> str:
+    return getattr(_src, "value", "")
+
+
 def _gemini_then_ollama(system: str, prompt: str, temperature: float, num_predict: int | None, timeout: float | None) -> dict:
+    _src.value = ""
     total = float(timeout or float(os.environ.get("GEMINI_TIMEOUT", "20")))
     backup = _ollama_backup_ok()
     # g3 มีตัวสำรอง -> ให้ Gemini ไม่เกิน GEMINI_TIMEOUT_WITH_BACKUP (15 วิ) แล้วเหลือเวลาให้ Ollama
@@ -546,14 +557,17 @@ def _gemini_then_ollama(system: str, prompt: str, temperature: float, num_predic
         text = _call_gemini(system, [{"role": "user", "parts": [{"text": prompt}]}], max_tokens=2048,
                             temperature=temperature, timeout=int(max(3, t)), json_mode=True)
         m = re.search(r"\{[\s\S]*\}", text)
-        return json.loads(m.group(0) if m else text)
+        out = json.loads(m.group(0) if m else text)
+        _src.value = "gemini"  # g5 คำตอบนี้มาจาก Gemini จริง (ใช้กับ risk ที่รวมการตรวจวิกฤตไว้ในคำเรียกเดียว)
+        return out
     except (TimeoutError, OSError, ValueError) as err:  # GeminiExhausted / GeminiBlocked เป็น OSError, JSON เสีย = ValueError
         if not _ollama_backup_ok():
             raise
         print(f"Gemini ใช้ไม่ได้ ({type(err).__name__}) -> ใช้ Ollama บนคอมแทน")
         left = max(float(os.environ.get("OLLAMA_MIN_BACKUP_TIMEOUT", "10")), total - (time.time() - t0))
         try:
-            out = call_ollama_json(system, prompt, temperature=temperature, timeout=left, num_predict=num_predict)
+            out = call_ollama_json(OLLAMA_SYSTEM_FOR.get(system, system), prompt, temperature=temperature, timeout=left,
+                                   num_predict=num_predict)
         except Exception as err2:  # noqa: BLE001
             if _outage(err2):
                 _mark_down(err2)
@@ -565,6 +579,7 @@ def _gemini_then_ollama(system: str, prompt: str, temperature: float, num_predic
 
 def call_llm_json(prov: str, system: str, prompt: str, temperature: float = TEMPERATURE,
                   num_predict: int | None = None, timeout: float | None = None) -> dict:
+    _src.value = ""
     if prov == "ollama":
         if time.time() < _ollama["down_until"]:
             if _fallback_ok():

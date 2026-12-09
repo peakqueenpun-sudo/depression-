@@ -53,7 +53,7 @@ SUPPORT_RE = re.compile(r"(คุยกับ|เล่าให้|ปรึก
 ADVICE_RE = re.compile(r"ทำ(ไง|ยังไง|อย่างไร)ดี|ควร(ทำ|จะ|พูด|เริ่ม|บอก)|ไม่รู้จะ(ทำ|เริ่ม|พูด)|ขอวิธี|มีวิธี|แนะนำหน่อย|"
                        r"ช่วยคิด|ยังไงดี|ทำไงให้|จะทำยังไง|จะแก้|แก้ยังไง|ประโยค")
 ADVICE_GIVEN_RE = re.compile(r"ลอง|เริ่มจาก|วิธี|เช่น|อาจจะ|อาจ(ช่วย|ทำ)|แนะนำ|ทักไป|บอกเขา|คุยกับ|\"")
-GENERIC_PEOPLE_RE = re.compile(r"(กลุ่ม)?เพื่อน(ที่)?สนิท|กลุ่มเพื่อน|เพื่อนๆ|คนที่(ไว้ใจ|สนิท|คุ้นเคย)|คนรู้จัก")  # v78
+GENERIC_PEOPLE_RE = re.compile(r"(กลุ่ม)?เพื่อน(ที่)?สนิท|กลุ่มเพื่อน|เพื่อนๆ|คนที่(ไว้ใจ|สนิท|คุ้นเคย)|คนรู้จัก|(ขอ|ฝาก|ชวน|ให้)\s?เพื่อน(ร่วมห้อง)?")  # v78 / g5 "ขอเพื่อนช่วยจดโน้ต" = วิธี ไม่ใช่เดาเรื่องของผู้ใช้
 SKIP_INTENTS = ("greeting", "thanks", "goodbye", "empty")
 
 # หมวดหัวข้อแบบสั้นให้ LLM เลือก (รายการเต็ม 53 หัวข้อยาวเกินจะลงหน่วยความจำ 2048 โทเคน) ชื่อซ้ายคือหัวข้อในคลังความรู้
@@ -116,7 +116,79 @@ GEMINI_EXTRA = (
 )
 
 
+# g5 ระบบแบบย่อสำหรับ Gemini (โมเดลใหญ่กว่า gemma ไม่ต้องมีตัวอย่าง 4 ข้อ) ~ครึ่งหนึ่งของ SYSTEM -> ประหยัดโทเคนทุกข้อความ
+# ด่านตรวจหลังตอบ (validate + ตัวกรอง) ยังเหมือนเดิมทุกอย่าง  G5_COMPACT=0 ปิด / =1 บังคับใช้กับทุกผู้ให้บริการ (ใช้ทดสอบกับ Ollama)
+SYSTEM_COMPACT = (
+    "คุณคือ 'ใจดี' แชทบอทรับฟังนักเรียนและครูไทย เป็น AI ไม่ใช่หมอหรือนักจิตวิทยา\n"
+    "ตอบ JSON: new = เรื่องที่ข้อความล่าสุดเพิ่งเล่าครั้งแรก ข้อละ 1 เหตุการณ์ 'ใครทำอะไร | ความรู้สึก' (คนละคน/คนละเหตุการณ์แยกข้อ ไม่มีให้ []) "
+    "fix = ผู้ใช้แก้ความเข้าใจ [{\"i\": เลขข้อ, \"to\": \"ข้อใหม่\"}] "
+    "main = เลขเรื่องที่ข้อความล่าสุดพูดถึง (นับข้อเดิมก่อนแล้วต่อด้วย new) "
+    "want = vent|advice (ขอวิธี/ขอประโยค)|ask (ถามข้อมูล/ถามเรื่องบอท)|correct (บอกว่าบอทเข้าใจผิด)|chat (คุยเล่น ข่าวดี) "
+    "topic = 1 จาก: " + " ".join(f"{k}({v})" if v else k for k, v in TOPIC_CHOICES.items()) + " none\n"
+    "reply = 2 กล่อง (advice 3) กล่องละ 1-2 ประโยคสั้น:\n"
+    "- กล่องแรกเอ่ยเหตุการณ์ที่ข้อความล่าสุดเล่าสั้นๆ ด้วยคำสำคัญของผู้ใช้ แล้วรับรู้ความรู้สึก ดูให้ถูกว่าใครทำ/ใครเจอ "
+    "ห้ามทวนข้อความผู้ใช้ทั้งประโยค ไม่ทวนเรื่องที่บอทพูดแล้ว ไม่เดาสิ่งที่ไม่ได้เล่า ไม่ขึ้นต้นด้วย 'การ'\n"
+    "- vent: ถาม 1 ข้อที่เจาะจง ตอบง่าย เกี่ยวกับเหตุการณ์ (นานแค่ไหน เขาพูดว่าอะไร ใครรู้บ้าง ลองทำอะไรแล้ว) "
+    "ไม่ถามลอยๆ ไม่ถามความรู้สึกที่บอกแล้ว ไม่ถามข้อมูลที่ไม่ช่วยให้ได้ระบาย (อยู่กับใคร อยู่ที่ไหน แผนการรักษา) "
+    "ไม่เดาว่าผู้ใช้ทำอะไรไปแล้ว ยังไม่แนะนำ ตอบสั้น ('ไม่รู้') ให้ถามง่ายลงหรือให้ตัวเลือก\n"
+    "- advice: 2 วิธีที่ทำได้จริง ขอประโยคให้ยกตัวอย่างใน \"...\" แล้วถามว่าแบบไหนพอลองได้\n"
+    "- ask: ตอบตรงๆ ก่อน (ถามเรื่องบอทตอบตามจริงว่าเป็น AI) / correct: ขอโทษสั้นๆ บอกที่ถูก แล้วคุยต่อ "
+    "/ ข่าวดี: ยินดีด้วยแล้วถามว่าทำได้ยังไง / ประชด (ดีจังกับเรื่องแย่ 555) ตอบตามจริง เกรด 4 ดีสุด 0 ตก\n"
+    "ห้าม: ลดทอนความรู้สึก วินิจฉัย พูดถึงยา เบอร์อื่นนอกจาก 1323 อ้างเป็นคน สั่งสอน ตัดสิน ปลอบลอยๆ ('อย่าคิดมาก' 'สู้ๆ') "
+    "อีโมจิ ลิสต์ ภาษาอื่น เสนอสิ่งที่บอททำไม่ได้\n"
+    "น้ำเสียงรุ่นพี่ใจดีแบบแชท เรียกผู้ใช้ว่า 'คุณ' (ไม่ใช้ 'เรา' แทนผู้ใช้) ทุกกล่องลงท้าย 'ครับ' ร่างของระบบและแนวทางเป็นข้อมูลประกอบ ไม่ตรงเรื่องไม่ต้องใช้\n"
+    "ตัวอย่าง ผู้ใช้: แฟนนอกใจ แล้วหัวหน้าก็ด่าต่อหน้าคนอื่น\n"
+    '{"new": ["แฟนนอกใจ | เสียใจ", "หัวหน้าด่าต่อหน้าคนอื่น | อับอาย"], "fix": [], "main": 0, "want": "vent", "topic": "relationship", '
+    '"reply": ["แฟนนอกใจ แถมโดนหัวหน้าด่าอีก เจอพร้อมกันแบบนี้คงหนักมากเลยนะครับ", "ตอนนี้เรื่องไหนหนักใจที่สุดครับ"]}'
+)
+
+
+# g5 (สวิตช์ ค่าเริ่มต้นปิด) รวม "ด่าน Gemini ตรวจวิกฤต" เข้ากับคำเรียกตอบข้อความ -> 1 ข้อความ = 1 คำเรียก (เดิม ~1.35)
+#   G5_MERGED_CRISIS=1  ใช้เฉพาะเมื่อ Gemini ตอบจริง ถ้าตกไป Ollama/ระบบกฎ เซิร์ฟเวอร์จะเรียกตัวตรวจแยกแบบเดิม (ไม่มีข้อความไหนถูกตรวจน้อยลง)
+#   นิยามเหมือนตัวตรวจเดิมใน ai.classify_crisis_with_gemini
+RISK_RULE = (
+    "risk = ความเสี่ยงทำร้ายตนเองของผู้ใช้จากข้อความล่าสุด (ต้องมีทุกคำตอบ): HIGH (พูดถึงความตั้งใจ แผน หรือวิธีจบชีวิต/ทำร้ายตนเอง) "
+    "MODERATE (อยากหายไป ไม่อยากตื่น รู้สึกเป็นภาระ หมดหวัง ไม่มีเหตุผลที่จะอยู่ แม้พูดอ้อม) "
+    "NONE (เครียด/เศร้าทั่วไป คำว่าตายแบบภาษาพูด เรื่องข่าว/นิยาย/คนอื่น) ไม่แน่ใจระหว่าง MODERATE กับ NONE ให้ตอบ MODERATE\n"
+)
+
+
+def _with_risk(system: str) -> str:
+    """ใส่ risk เป็นส่วนหนึ่งของรูปแบบ JSON และตัวอย่าง (ต่อท้ายระบบเฉยๆ แล้ว gemma ไม่ใส่ risk เลย 62/62 ข้อ)"""
+    if "reply = 2 กล่อง" in system:  # ระบบแบบย่อ
+        out = system.replace("reply = 2 กล่อง", RISK_RULE + "reply = 2 กล่อง", 1)
+        return out.replace('"topic": "relationship", ', '"topic": "relationship", "risk": "NONE", ', 1)
+    out = system.replace("topic = หมวดของประเด็นหลัก", RISK_RULE + "topic = หมวดของประเด็นหลัก", 1)  # ระบบเต็ม
+    return out.replace('"topic": "หมวด", ', '"topic": "หมวด", "risk": "NONE", ', 1)
+
+
+# g5 แบบกลาง (G5_COMPACT=2): กฎของแบบย่อ + ตัวอย่าง 4 ข้อของระบบเต็ม (แบบย่อมีตัวอย่างเดียว น้ำเสียงแพ้ระบบเต็มบน Gemini)
+SYSTEM_MID = SYSTEM_COMPACT[:SYSTEM_COMPACT.index("ตัวอย่าง ผู้ใช้:")] + SYSTEM[SYSTEM.index("ตัวอย่าง 1"):]
+
+
+def _register_ollama_systems() -> None:
+    from .select_adapt import OLLAMA_SYSTEM_FOR
+    OLLAMA_SYSTEM_FOR[SYSTEM_MID] = SYSTEM
+    OLLAMA_SYSTEM_FOR[_with_risk(SYSTEM_MID)] = SYSTEM
+    OLLAMA_SYSTEM_FOR[SYSTEM_COMPACT] = SYSTEM
+    OLLAMA_SYSTEM_FOR[_with_risk(SYSTEM_COMPACT)] = SYSTEM  # Ollama ไม่ได้ใช้ risk (เซิร์ฟเวอร์เรียกตัวตรวจแยกแทน)
+    OLLAMA_SYSTEM_FOR[_with_risk(SYSTEM)] = SYSTEM
+
+
+def merged_crisis(prov: str) -> bool:
+    return prov == "gemini" and os.environ.get("G5_MERGED_CRISIS", "0") == "1"
+
+
 def system_for(prov: str) -> str:
+    compact = os.environ.get("G5_COMPACT", "")
+    if prov == "gemini" and (compact == "2" or compact == ""):  # g5 ค่าเริ่มต้นของ Gemini = แบบกลาง (ตัดสินเสมอระบบเต็ม 9-10, โทเคนรวม -15%)
+        return _with_risk(SYSTEM_MID) if merged_crisis(prov) or os.environ.get("G5_RISK_TEST") == "1" else SYSTEM_MID
+    if compact == "1":  # แบบย่อ (โทเคน -46% แต่น้ำเสียงแพ้ระบบเต็ม 7-13 บน Gemini)
+        if merged_crisis(prov) or os.environ.get("G5_RISK_TEST") == "1":
+            return _with_risk(SYSTEM_COMPACT)
+        return SYSTEM_COMPACT
+    if merged_crisis(prov):
+        return _with_risk(SYSTEM)
     if prov == "gemini" and os.environ.get("G1_GEMINI_HINT", "0") == "1":  # ทดสอบแล้วยังไม่ช่วยชัด ปิดไว้ก่อน
         return SYSTEM + GEMINI_EXTRA
     return SYSTEM
@@ -130,6 +202,9 @@ MEMO_TTL = 6 * 3600
 _memo: "OrderedDict[str, tuple[float, list, int]]" = OrderedDict()
 _memo_lock = threading.Lock()
 
+
+
+_register_ollama_systems()
 
 def _memo_key(user_msgs: list[str]) -> str:
     flat = "\x1f".join(" ".join(u.split()) for u in user_msgs)
@@ -705,6 +780,79 @@ BOT_FEEL_Q_RE = re.compile(r"^(แล้ว)?(คุณ|เธอ|นาย|บ�
                            r"(บ้าง)?(ไหม|มั้ย|ป่ะ|ปะ|หรือเปล่า|รึเปล่า|เป็นไหม)(\s?(อะ|อ่ะ|ครับ|คะ|ค่ะ))?\s?\??$")
 
 
+def g5_rag() -> bool:
+    """ส่งวิธีให้ LLM แบบ "วิธีจากคลังที่ตรวจแล้ว" (G5_RAG=1) แทนเอกสารเต็มแบบเดิม"""
+    return os.environ.get("G5_RAG", "topic") == "1"
+
+
+def g5_rag_topic() -> bool:
+    """กรองการค้นด้วยหัวข้อ (G5_RAG=1 หรือ topic) 0 = ค้นแบบเดิม"""
+    return os.environ.get("G5_RAG", "topic") in ("1", "topic")
+
+
+def _opt_score(opt: str, qg: set) -> float:
+    g = _grams(opt)
+    return len(g & qg) / (len(g) ** 0.5) if g else 0.0
+
+
+def g5_refs_line(refs: list[dict], query: str = "", topic: str | None = None, said: str = "") -> str:
+    """g5 RAG ระดับ "วิธี": รวมวิธีที่ผ่านการตรวจแล้วจากเอกสารที่ค้นเจอ + คลังความรู้ของหัวข้อ (KNOWLEDGE ของระบบกฎ)
+    แล้วเลือก 3 วิธีที่ใกล้กับสิ่งที่ผู้ใช้เล่าที่สุด (ไม่ส่งประโยคปลอบของคลัง ซึ่ง LLM ลอกสำนวน 'การที่...' และเปลืองโทเคน)"""
+    qg = _grams(query or "")
+    sg = _grams(said or "")
+    cands, seen, safety = [], set(), ""
+    ordered = sorted(refs, key=lambda r: r.get("intent") != "advice")  # เอกสารคำแนะนำก่อน
+
+    def add(o, bonus):
+        o = " ".join(str(o).split())
+        if o and o[:25] not in seen:
+            seen.add(o[:25])
+            g = _grams(o)
+            if sg and g and len(g & sg) / len(g) > 0.6:
+                return  # บอทเคยเสนอวิธีนี้แล้ว (ผู้ใช้ถาม "มีวิธีอื่นไหม")
+            cands.append((_opt_score(o, qg) + bonus, len(cands), o))
+
+    for r in ordered:
+        for o in r.get("options") or []:
+            add(o, 0.6)  # วิธีจากเอกสารที่ค้นเจอ (ตรงสถานการณ์กว่า) ได้คะแนนพิเศษ
+        if not safety and r.get("safety"):
+            safety = str(r["safety"])
+    topics = [t for t in dict.fromkeys([topic] + [r.get("topic") for r in ordered]) if t and t in KNOWLEDGE]
+    for t in topics[:2]:
+        kb = KNOWLEDGE[t]
+        for o in kb.get("options") or []:
+            add(o, 0.3 if t == topic else 0.0)
+        if not safety and kb.get("safety"):
+            safety = str(kb["safety"])
+    if not cands:  # ไม่มีรายการวิธีเลย -> ใช้ท่อนที่เป็นคำแนะนำ (ลอง/เริ่มจาก/วิธี...) ไม่เอาท่อนปลอบ
+        for r in ordered:
+            for p in (r.get("reply_parts") or [])[1:]:
+                if ADVICE_GIVEN_RE.search(p) and not QUESTION_RE.search(p):
+                    add(p, 0.0)
+    if not cands:
+        return ""
+    best = [o for _, _, o in sorted(cands, key=lambda x: (-x[0], x[1]))[:3]]
+    line = "วิธีจากคลังที่ตรวจแล้ว (ใช้เฉพาะข้อที่ตรงเรื่อง เขียนใหม่ให้เข้ากับผู้ใช้): " + " / ".join(
+        f"{i + 1}) {o[:110]}" for i, o in enumerate(best))
+    if safety:
+        line += " / ความปลอดภัย: " + " ".join(safety.split())[:110]
+    return line
+
+
+def g5_retrieve(query: str, draft: dict, sentiment: str, advice: bool) -> list[dict]:
+    """g5 ค้นคลังโดยกรองด้วยหัวข้อที่ระบบกฎจับได้ (ชุดทดสอบ 200 ข้อ: หัวข้อถูก 109 -> 131, ผิด 55 -> 29)
+    หัวข้อนั้นไม่มีเอกสารผ่านเกณฑ์ -> ใช้เอกสารคำแนะนำของหัวข้อเดียวกัน (topic_pool) ไม่มีหัวข้อ -> ค้นแบบเดิม"""
+    from . import rag_engine, rag_v39
+    intent = "advice" if advice else None
+    topic, second = draft.get("topic"), draft.get("secondary_topic")
+    if not g5_rag_topic() or not topic:
+        return rag_engine.retrieve(query, None, None, sentiment, intent, n=3)
+    refs = rag_engine.retrieve(query, topic, second, sentiment, intent, n=3)
+    if not refs and advice and rag_v39.last_info.get("blocked") is None:
+        refs = rag_v39.topic_pool(query, topic, intent, n=2)
+    return refs
+
+
 def build_prompt(history: list[dict], draft: dict, refs: list[dict], known: tuple | None = None) -> str:
     last = next((m["content"] for m in reversed(history) if m["sender"] == "user"), "")
     lines = _convo(history)
@@ -795,6 +943,12 @@ def build_prompt(history: list[dict], draft: dict, refs: list[dict], known: tupl
         extra.append("ร่างของระบบ (ใช้ได้ถ้าตรงเรื่อง): " + " / ".join(draft["parts"])[:350])
     if not wants_advice(last, draft):
         refs = []  # v48: ระบายอยู่ -> ไม่ส่งแนวทาง (LLM ลอกรายละเอียดที่ผู้ใช้ไม่ได้เล่ามา) และ prompt สั้นลง = เร็วขึ้น
+    if refs and g5_rag():
+        line = g5_refs_line(refs, _query(history), draft.get("topic"),
+                            " ".join(m["content"] for m in history if m["sender"] == "ai"))
+        if line:
+            extra.append(line)
+        refs = []
     for r in refs[:2]:
         txt = " / ".join(r.get("reply_parts") or [])
         if r.get("options"):
@@ -1759,9 +1913,13 @@ def g3_keep_question(parts: list[str], history: list[dict], want: str) -> list[s
     return parts + [OPEN_Q]
 
 
+G5_STRAY_LATIN_RE = re.compile(r"(?<=[฀-๿])[A-Za-z](?=[฀-๿])")  # g5 "หนักหนaา" (Gemini หลุดตัวอังกฤษกลางคำไทย)
+
+
 def g1_polish(parts: list[str]) -> list[str]:
     out = []
     for p in parts:
+        p = G5_STRAY_LATIN_RE.sub("", p)
         if p.count('"') % 2:
             p = re.sub(r"\s{2,}", " ", p.replace('"', "")).strip()
         out.append(p)
@@ -2017,13 +2175,12 @@ def _query(history: list[dict]) -> str:
 def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: dict, prov: str) -> dict | None:
     """คืนผลลัพธ์แบบเดียวกับ ai.reply_to_chat หรือ None = ให้ใช้เส้นทางเดิม"""
     from . import rag_engine, rag_v39
-    from .select_adapt import call_llm_json
+    from .select_adapt import call_llm_json, last_source as _last_source
     last = next((m["content"] for m in reversed(history) if m["sender"] == "user"), "")
     try:
         rag_engine.retrieve(last, None, None, sentiment, None, n=1)  # ข้อความล่าสุดเองใกล้ข้อความวิกฤตไหม
         near_crisis = rag_v39.last_info.get("blocked") == "near_crisis"
-        refs = [] if near_crisis else rag_engine.retrieve(_query(history), None, None, sentiment,
-                                                          "advice" if wants_advice(last, draft) else None, n=3)
+        refs = [] if near_crisis else g5_retrieve(_query(history), draft, sentiment, wants_advice(last, draft))
     except Exception as err:  # noqa: BLE001
         print(f"ค้นคลัง (v47) ไม่สำเร็จ: {type(err).__name__}: {err}")
         refs, near_crisis = [], False
@@ -2102,6 +2259,10 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             out = call_llm_json(prov, system_for(prov), prompt, temperature=0.4 if tries == 1 else 0.7,
                                 num_predict=int(os.environ.get("V47_NUM_PREDICT", "280")),
                                 timeout=float(os.environ.get("V47_TIMEOUT", "25")))
+            if isinstance(out, dict) and _last_source() == "gemini" and "llm_risk" not in meta:
+                _rk = str(out.get("risk") or "").strip().upper()
+                if _rk in ("HIGH", "MODERATE", "NONE"):
+                    meta["llm_risk"] = _rk  # g5 ผลตรวจวิกฤตจากคำเรียกเดียวกัน (เซิร์ฟเวอร์ใช้เมื่อเปิด G5_MERGED_CRISIS)
             got, why = validate(out, history, draft)
             if got and thin(got, history):
                 spare = spare or got  # ผ่านด่านความปลอดภัยแล้ว แค่บางไป: เก็บไว้ใช้ถ้าลองใหม่แล้วยังไม่ดีกว่า
@@ -2126,6 +2287,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     ms = round((time.perf_counter() - t0) * 1000, 1)
     meta["llm_tries"] = tries
     meta["llm_retry_why"] = retry_why
+    _risk = {"llm_risk": meta["llm_risk"]} if "llm_risk" in meta else {}
     if not got and spare:
         got = spare  # คำตอบสั้นแต่ปลอดภัยและตรงเรื่อง ดีกว่าร่างของระบบกฎที่อาจไม่ตรงเรื่อง
     if not got:
@@ -2134,9 +2296,9 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
         print(f"v48 ไม่ผ่าน ({why}) ใช้ร่างของระบบกฎ")
         if FIX_FALLBACK_RE.search(last) and len(history_users(history)) >= 2 and FIX_FALLBACK[0] not in said_ai:
             # v119 ผู้ใช้แก้ว่า "ไม่ใช่พี่สาว น้องสาวต่างหาก" แต่ร่างของระบบกฎพูดทวนประโยคแล้วเปลี่ยนเรื่อง -> ขอโทษแล้วชวนเล่าต่อ
-            return {**result, "reply_text": "\n\n".join(FIX_FALLBACK), "reply_parts": list(FIX_FALLBACK), "route": "fallback",
+            return {**result, **_risk, "reply_text": "\n\n".join(FIX_FALLBACK), "reply_parts": list(FIX_FALLBACK), "route": "fallback",
                     "fallback_reason": why, "llm_ms": ms, "conf_reason": "v119:correct"}
-        return {**result, "route": "fallback", "fallback_reason": why, "llm_ms": ms, "conf_reason": "v47"}
+        return {**result, **_risk, "route": "fallback", "fallback_reason": why, "llm_ms": ms, "conf_reason": "v47"}
     got = ground_new(got, history, known)
     got = cover_check(last, got, known)
     if needs_split(last, got):

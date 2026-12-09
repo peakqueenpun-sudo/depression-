@@ -564,7 +564,10 @@ def h_send_message(conn, user_id, params, body):
         crisis["reasons"] = [r.replace("crisis_gemini", "crisis_check_answer") for r in crisis["reasons"]]
     # v17 ด่าน Gemini ตรวจวิกฤต: เรียก "เฉพาะข้อความที่มีสัญญาณ" และ "ทำพร้อมกัน" กับการเตรียมคำตอบ (ไม่ต้องรอกัน)
     gemini_check = None
-    if crisis["reply_kind"] is None and gemini_crisis_enabled() and has_risk_signal(content):
+    # g5 G5_MERGED_CRISIS=1: ไม่เรียกตัวตรวจแยกก่อน ใช้ risk จากคำเรียกตอบข้อความ (ถ้าไม่มี ค่อยเรียกตัวตรวจแยกหลังตอบ)
+    merged_check = (os.environ.get("G5_MERGED_CRISIS", "0") == "1"
+                    and os.environ.get("LLM_PROVIDER", "").strip().lower() == "gemini")
+    if crisis["reply_kind"] is None and gemini_crisis_enabled() and has_risk_signal(content) and not merged_check:
         gemini_check = _BG.submit(classify_crisis_with_gemini, content)
     sentiment = "crisis" if crisis["reply_kind"] else detect_sentiment(content)
     t_assess = time.perf_counter()
@@ -594,12 +597,20 @@ def h_send_message(conn, user_id, params, body):
 
     reply = reply_to_chat(history, sentiment, crisis)
     t_reply = time.perf_counter()
-    if gemini_check is not None:
-        try:
-            level = gemini_check.result(timeout=GEMINI_CRISIS_WAIT)
-        except Exception as err:  # หมดเวลา/พัง -> ใช้ผลในเครื่องต่อ
-            print(f"Gemini ตรวจวิกฤตไม่ทัน/ไม่สำเร็จ ใช้ผลในเครื่อง: {err}")
-            level = None
+    merged_level = None
+    if merged_check and crisis["reply_kind"] is None and gemini_crisis_enabled() and has_risk_signal(content):
+        merged_level = reply.get("llm_risk")
+        if merged_level not in ("HIGH", "MODERATE", "NONE"):  # g5 คำตอบไม่ได้มาจาก Gemini -> ตรวจแยกแบบเดิม
+            merged_level = None
+            gemini_check = _BG.submit(classify_crisis_with_gemini, content)
+    if gemini_check is not None or merged_level in ("HIGH", "MODERATE"):
+        level = merged_level
+        if gemini_check is not None:
+            try:
+                level = gemini_check.result(timeout=GEMINI_CRISIS_WAIT)
+            except Exception as err:  # หมดเวลา/พัง -> ใช้ผลในเครื่องต่อ
+                print(f"Gemini ตรวจวิกฤตไม่ทัน/ไม่สำเร็จ ใช้ผลในเครื่อง: {err}")
+                level = None
         if level in ("HIGH", "MODERATE"):
             # Gemini เห็นสัญญาณที่ keyword + NLP พลาด -> เปลี่ยนเป็นคำตอบวิกฤต (ยกระดับได้อย่างเดียว)
             crisis = assess(content, prev_user, age_group=age_group, allow_check_in=False,
