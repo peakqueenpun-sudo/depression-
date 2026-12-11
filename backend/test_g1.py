@@ -14,6 +14,7 @@ for k in ("GEMINI_API_KEYS", "GEMINI_KEYS_FILE", "GEMINI_API_KEY", "GEMINI_MODEL
     os.environ.pop(k, None)
 os.environ["EMBED_PROVIDER"] = "none"
 os.environ["GEMINI_THINKING"] = "off"  # ทดสอบเส้นทางที่ส่ง thinkingBudget=0
+os.environ["G6_BACKUP_MODELS"] = ""  # g6 ทดสอบพฤติกรรมคีย์/โควตาของโมเดลเดียว (โมเดลสำรองทดสอบใน test_g6)
 from backend import gemini_pool as G  # noqa: E402
 
 fails = 0
@@ -51,7 +52,7 @@ os.environ["GEMINI_KEYS_FILE"] = f.name + ".missing"
 check("ไฟล์คีย์หายไม่พัง", G.keys() == ["AAA", "BBB", "DDD"], G.keys())
 os.environ.pop("GEMINI_API_KEY")
 os.environ["GEMINI_API_KEYS"] = "K1,K2,K3"
-check("โมเดลเริ่มต้น flash-lite", G.models() == ["gemini-3.5-flash-lite"], G.models())
+check("โมเดลเริ่มต้น flash-lite (g6: ตามด้วยโมเดลสำรอง)", G.models()[0] == "gemini-3.5-flash-lite", G.models())
 
 # ---------------- เวลาล้างโควตา (เที่ยงคืนแปซิฟิก)
 ts = datetime(2026, 12, 8, 13, 0, tzinfo=timezone.utc).timestamp()   # 05:00 PST
@@ -267,10 +268,12 @@ check("'ร้านอยู่ที่ไหนก็ได้' ไม่ใ�
 # ---- g3
 check("คำว่า 'รู้สึก' ซ้ำกันไม่นับว่าพูดถึงเรื่องแล้ว -> เติมเหตุการณ์",
       A(["คงรู้สึกหดหู่ใจมากเลยนะครับ", "q"], "ดูไอจีเพื่อนแล้วรู้สึกว่าตัวเองแย่กว่าทุกคน", "vent")[0].startswith("ดูไอจีเพื่อน"))
-check("ค่าเริ่มต้น: ไม่ตัดคำอธิบายรัฐ/เอกชนของ LLM", len(U.g1_polish(["ถ้าเป็นโรงพยาบาลรัฐจะถูก แต่เอกชนแพงกว่าครับ", U.COST_LINE])) == 2)
+os.environ["G3_COST_DEDUP"] = "0"
+check("G3_COST_DEDUP=0 (แบบ g3-g5): ไม่ตัดคำอธิบายรัฐ/เอกชนของ LLM", len(U.g1_polish(["ถ้าเป็นโรงพยาบาลรัฐจะถูก แต่เอกชนแพงกว่าครับ", U.COST_LINE])) == 2)
+os.environ.pop("G3_COST_DEDUP")
+check("g6 ค่าเริ่มต้น -> ตัดคำอธิบายรัฐ/เอกชนของ LLM ที่ซ้ำ + ประโยคนำ",
+      U.g1_polish(["ถ้าเป็นโรงพยาบาลรัฐจะถูก แต่เอกชนแพงกว่าครับ", U.COST_LINE]) == [U.G6_COST_LEAD, U.COST_LINE])
 os.environ["G3_COST_DEDUP"] = "1"
-check("G3_COST_DEDUP=1 -> ตัดคำอธิบายรัฐ/เอกชนของ LLM ที่ซ้ำ",
-      U.g1_polish(["ถ้าเป็นโรงพยาบาลรัฐจะถูก แต่เอกชนแพงกว่าครับ", U.COST_LINE]) == [U.COST_LINE])
 os.environ.pop("G3_COST_DEDUP")
 K = U.g3_keep_question
 HU = [{"sender": "user", "content": "ทำงานมา 3 ปี หมดไฟมาก"}]

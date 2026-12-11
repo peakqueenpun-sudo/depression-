@@ -72,9 +72,19 @@ def keys() -> list[str]:
     return ks
 
 
+# g6 โมเดลสำรองเมื่อตัวหลักตอบ 503 (Google ไม่ว่าง) ซ้ำ: เดิมมีโมเดลเดียว -> ตกไปใช้ระบบกฎ (เทียบกับ Ollama แพ้ตรงนี้)
+#   วัดจริง 11 ธ.ค. ช่วง Google ล้น: gemini-flash-lite-latest ตอบได้ 4/6 คุณภาพใกล้ตัวหลัก, gemini-3.1-flash-lite 1/6
+#   ปิดได้ด้วย G6_BACKUP_MODELS= (ว่าง) / ตั้ง GEMINI_MODELS เองก็ใช้ค่านั้นแทนทั้งหมด
+G6_BACKUP_MODELS = "gemini-flash-lite-latest,gemini-3.1-flash-lite"
+
+
 def models() -> list[str]:
     ms = _split(os.environ.get("GEMINI_MODELS", ""))
-    return ms or [os.environ.get("GEMINI_MODEL", "").strip() or DEFAULT_MODEL]
+    if ms:
+        return ms
+    main = os.environ.get("GEMINI_MODEL", "").strip() or DEFAULT_MODEL
+    backup = _split(os.environ.get("G6_BACKUP_MODELS", G6_BACKUP_MODELS))
+    return [main] + [m for m in backup if m != main]
 
 
 def model() -> str:

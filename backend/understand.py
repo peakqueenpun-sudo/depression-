@@ -999,6 +999,19 @@ def _g3_repair_fragment(q: str) -> str:
     return r
 
 
+def _g6_new_topic_q(flat: str, old_q: str, last_user: str) -> bool:
+    """g6 คำถามรูปเดิมแต่ถามเรื่องใหม่ที่ผู้ใช้เพิ่งพูด ("ตอนนี้ค่าใช้จ่ายส่วนไหน..." -> ผู้ใช้แก้ว่าเครียดเรื่องเรียน
+    -> "ตอนนี้เรื่องเรียนส่วนไหน...") ไม่นับว่าถามซ้ำ (เดิมถูกตัด เหลือแต่คำขอโทษ ไม่มีคำถามชวนเล่าต่อ)"""
+    if not last_user or os.environ.get("G6_NEWQ", "1") == "0":
+        return False
+    m = difflib.SequenceMatcher(None, flat, last_user, autojunk=False).find_longest_match(0, len(flat), 0, len(last_user))
+    word = re.sub(r"^(เรื่อง|ตอนนี้|ช่วงนี้|รู้สึก|ความ)+|(ครับ|คะ|ค่ะ|นะ|เลย|มาก|ไหม)+$", "", flat[m.a:m.a + m.size])
+    return len(word) >= 4 and word not in old_q and not G6_COMMON_WORD_RE.fullmatch(word)
+
+
+G6_COMMON_WORD_RE = re.compile(r"(เครียด|กังวล|เหนื่อย|ไม่รู้|อะไร|ยังไง|ทำไม|แบบนี้|ที่สุด|จริงๆ|ตอนไหน|ส่วนไหน)+")
+
+
 def _drop_repeats(parts: list[str], history: list[dict]) -> list[str]:
     """ตัดท่อน (คั่นด้วยช่องว่าง) ที่ซ้ำกับที่บอทเคยพูดไปแล้วยาวเกิน REPEAT_CHARS ตัวอักษร (ปัญหาเดิม: สรุปเรื่องซ้ำทุกรอบ)"""
     said = [m["content"].replace(" ", "") for m in history if m["sender"] == "ai"]
@@ -1007,13 +1020,16 @@ def _drop_repeats(parts: list[str], history: list[dict]) -> list[str]:
     old = "".join(said)
     if not old:
         return parts
+    last_u = next((m["content"] for m in reversed(history) if m["sender"] == "user"), "").replace(" ", "")
     out = []
     for p in parts:
         flat = p.replace(" ", "")
-        if any(difflib.SequenceMatcher(None, flat, s, autojunk=False).ratio() >= 0.72 for s in said[-12:]):
+        is_q = bool(QUESTION_RE.search(p))
+        if any(difflib.SequenceMatcher(None, flat, s, autojunk=False).ratio() >= 0.72
+               and not (is_q and _g6_new_topic_q(flat, s, last_u)) for s in said[-12:]):
             continue  # ทั้งกล่องเกือบเหมือนกล่องที่เคยพูด (เช่น ถามคำถามเดิมด้วยคำต่างนิดหน่อย)
-        if QUESTION_RE.search(p) and any(difflib.SequenceMatcher(None, flat, s, autojunk=False).ratio() >= 0.7
-                                         for s in said_q_segs):
+        if is_q and any(difflib.SequenceMatcher(None, flat, s, autojunk=False).ratio() >= 0.7
+                        and not _g6_new_topic_q(flat, s, last_u) for s in said_q_segs):
             continue  # v52 ถามคำถามเดิม (เดิมเป็นท่อนหนึ่งในกล่องที่ยาวกว่า)
         keep = []
         for seg in p.split(" "):
@@ -1802,7 +1818,9 @@ def honest_fixes(parts: list[str], history: list[dict], last: str) -> list[str]:
     users = history_users(history)
     if ANNOYED_REPEAT_RE.search(last) and len(users) >= 2 \
             and not re.search(r"(กลัว|ถ้า|จะ|พอ|เพิ่ง|เคย)\s?(ก็)?(บอก|พูด|ตอบ)(ไป)?แล้ว", last):  # v114
-        kept = [p for p in parts if not ASKS_BACK_RE.search(p.strip())]
+        kept = [p for p in parts if not ASKS_BACK_RE.search(p.strip())
+                and not (os.environ.get("G6_ANNOYED", "1") == "1" and p.startswith("ขอโทษ"))]
+        # g6 กล่องขอโทษของ LLM ("ขอโทษครับที่ผมแนะนำซ้ำ ทั้งที่บอกไปแล้ว...") เคยถูกตัดหัวเหลือครึ่งประโยค -> ไม่เอากล่องนั้น
         parts = [ANNOYED_LINE] + kept[:1]
         if re.search(r"นอนไม่หลับ|หลับยาก|นอนไม่ค่อยหลับ", " ".join(users[-4:])):
             parts.append(SLEEP_DOC_LINE)
@@ -1939,13 +1957,23 @@ def g1_polish(parts: list[str]) -> list[str]:
     for p in cleaned:
         if not _fixed_line(p) and len(cleaned) > 1:
             flat = re.sub(r"\s", "", p)
+            # g6 ซ้ำต้องยาวพอเทียบกับกล่อง (>= 30%) ด้วย: เดิมแค่คำร่วม 12 ตัวอักษร ("ยอมมีอะไรด้วย")
+            #   ก็ตัดกล่องรับฟังทั้งกล่อง เหลือแต่ประโยคตายตัว (กรรมการทั้ง 2 ตัวให้ Ollama ชนะตรงนี้)
+            need = 12 if os.environ.get("G6_DUP_RATIO", "1") == "0" else max(12, int(len(flat) * 0.3))
             if any(difflib.SequenceMatcher(None, flat, re.sub(r"\s", "", f), autojunk=False)
-                   .find_longest_match(0, len(flat), 0, len(re.sub(r"\s", "", f))).size >= 12 for f in fixed):
+                   .find_longest_match(0, len(flat), 0, len(re.sub(r"\s", "", f))).size >= need for f in fixed):
                 continue
         keep.append(p)
-    if COST_LINE in keep and os.environ.get("G3_COST_DEDUP", "0") == "1":  # g3 ปิดไว้: gemma ชอบแบบมีคำอธิบายของ Gemini ด้วย (แพ้ 2 ใน 2)
+    if COST_LINE in keep and os.environ.get("G3_COST_DEDUP", "1") == "1":
+        # g6 เปิด: กล่องของ Gemini อธิบายค่าใช้จ่าย รพ.รัฐ/เอกชน ซ้ำกับประโยคตายตัว (กรรมการทั้ง 2 ตัวติว่าซ้ำซ้อน)
+        #   ตัดแล้วถ้าไม่เหลือกล่องนำ -> ใส่ประโยคนำสั้นๆ แบบที่ Ollama ตอบ (g3 เคยตัดเฉยๆ เหลือกล่องเดียว gemma ไม่ชอบ)
         keep = [p for p in keep if p == COST_LINE or not G3_COST_SAID_RE.search(p)]
+        if keep and keep[0] == COST_LINE:
+            keep = [G6_COST_LEAD] + keep
     return keep or cleaned
+
+
+G6_COST_LEAD = "ค่าใช้จ่ายขึ้นอยู่กับว่าไปที่ไหนครับ"
 
 
 G3_COST_SAID_RE = re.compile(r"(โรงพยาบาล|รพ\.?)\s?รัฐ.*เอกชน|เอกชน.*(โรงพยาบาล|รพ\.?)\s?รัฐ")
