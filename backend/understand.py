@@ -194,6 +194,33 @@ def system_for(prov: str) -> str:
     return SYSTEM
 
 
+# g8 ประหยัดโทเคน: ระบบ (ส่งทุกข้อความ) = ~88% ของโทเคนขาเข้า ตัวอย่างที่ 3 (ใช้ประเด็นที่จำไว้) จำเป็นเฉพาะตอนมีประเด็นเดิม
+#    ตัวอย่างที่ 4 (ผู้ใช้แก้ความเข้าใจ) จำเป็นเฉพาะข้อความที่ดูเหมือนแก้/ปฏิเสธ -> ส่งเฉพาะตอนเกี่ยว กฎของทั้งสองกรณียังอยู่ครบทุกครั้ง
+G8_FIX_RE = re.compile(r"ไม่ใช่|ไม่ได้(พูด|บอก|หมายถึง|เป็น)|เข้าใจผิด|ผิดแล้ว|คนละเรื่อง|หมายถึง|ที่จริง|จริงๆ\s?(แล้ว|คือ)|เปล่า")
+
+
+def _g8_parts(system: str) -> tuple[str, str, str] | None:
+    i3, i4 = system.find("ตัวอย่าง 3 "), system.find("ตัวอย่าง 4 ")
+    if i3 < 0 or i4 < i3:
+        return None
+    return system[:i3], system[i3:i4], system[i4:]
+
+
+def g8_system(prov: str, known: tuple | None, last: str) -> str:
+    """ระบบสำหรับข้อความนี้ (G8_TRIM=0 = ส่งเต็มแบบ g7) ใช้กับ Gemini เท่านั้น Ollama ได้ระบบเต็มเหมือนเดิม"""
+    full = system_for(prov)
+    if prov != "gemini" or os.environ.get("G8_TRIM", "1") == "0":
+        return full
+    parts = _g8_parts(full)
+    if not parts:
+        return full
+    head, ex3, ex4 = parts
+    has_known = bool(known and known[0])
+    is_fix = bool(G8_FIX_RE.search(last or "") or COMPLAINT_RE.search(last or ""))
+    out = head + (ex3 if has_known else "") + (ex4 if is_fix else "")
+    return out.rstrip("\n") + "\n" if out != full else full
+
+
 # v48 จำประเด็นที่แยกได้ของแต่ละบทสนทนาไว้ในหน่วยความจำของเซิร์ฟเวอร์ (ไม่แก้ฐานข้อมูล)
 # กุญแจ = ข้อความของผู้ใช้ทั้งหมดในบทสนทนา (แฮช) / ข้อความถัดไปหาเจอด้วยข้อความผู้ใช้ก่อนหน้า
 # เซิร์ฟเวอร์รีสตาร์ต = ลืม -> ทำงานแบบ v47 (แยกประเด็นจากบทสนทนาล่าสุดใหม่)
@@ -2298,7 +2325,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     while tries < 2:
         tries += 1
         try:
-            out = call_llm_json(prov, system_for(prov), prompt, temperature=0.4 if tries == 1 else 0.7,
+            out = call_llm_json(prov, g8_system(prov, known, last), prompt, temperature=0.4 if tries == 1 else 0.7,
                                 num_predict=int(os.environ.get("V47_NUM_PREDICT", "280")),
                                 timeout=float(os.environ.get("V47_TIMEOUT", "25")))
             if isinstance(out, dict) and _last_source() == "gemini" and "llm_risk" not in meta:
