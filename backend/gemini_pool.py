@@ -181,6 +181,10 @@ def generate(system: str, contents: list[dict], max_tokens: int, temperature: fl
         raise GeminiExhausted("ไม่มี GEMINI_API_KEY")
     deadline = time.time() + timeout
     last_err = None
+    combos = [(m, i) for m in models() for i in range(len(ks))]
+    # g7: คำขอที่ค้าง (Google ไม่ตอบ) เคยกินเวลาทั้งหมด 25 วินาทีแล้วตกไประบบกฎ (คืนทดสอบ 8 ใน 46 ข้อความ)
+    #     ถ้ายังมีโมเดล/คีย์ถัดไป ให้รอแต่ละครั้งไม่เกิน G7_ATTEMPT_TIMEOUT วินาที แล้วลองตัวถัดไปด้วยเวลาที่เหลือ
+    cap = float(os.environ.get("G7_ATTEMPT_TIMEOUT", "12"))
     for m in models():
         for i, k in enumerate(ks):
             if time.time() >= deadline:
@@ -194,7 +198,10 @@ def generate(system: str, contents: list[dict], max_tokens: int, temperature: fl
                 payload = _payload(m, system, contents, max_tokens, temperature, json_mode)
                 _stats["calls"] += 1
                 try:
-                    body = _post(URL.format(model=m), k, payload, max(3.0, deadline - time.time()))
+                    left = deadline - time.time()
+                    has_next = combos.index((m, i)) < len(combos) - 1
+                    per = min(left, cap) if cap > 0 and has_next and left > cap + 4 else left
+                    body = _post(URL.format(model=m), k, payload, max(3.0, per))
                 except urllib.error.HTTPError as err:
                     try:
                         text = err.read().decode("utf-8", "replace")[:3000]
@@ -233,9 +240,15 @@ def generate(system: str, contents: list[dict], max_tokens: int, temperature: fl
                           + (f" พัก {int(wait)} วินาที" if wait else "") + " -> ลองตัวถัดไป")
                     last_err = err
                     break
-                except (TimeoutError, OSError) as err:  # ช้า/เน็ตหลุด: ไม่ไล่ลองคีย์อื่น (ช้าเหมือนกัน)
+                except (TimeoutError, OSError) as err:  # ช้า/เน็ตหลุด
                     _stats["errors"] += 1
-                    _stats["last_error"] = f"{type(err).__name__} คีย์ {i + 1}"
+                    _stats["last_error"] = f"{type(err).__name__} คีย์ {i + 1} {m}"
+                    if cap > 0 and has_next and deadline - time.time() >= 4:  # g7 ยังมีเวลา -> ลองตัวถัดไป
+                        with _lock:
+                            _cool[(i, m)] = {"until": time.time() + 20, "why": "timeout"}
+                        print(f"⚠️ Gemini คีย์ {i + 1} ({m}) {type(err).__name__} -> ลองตัวถัดไป")
+                        last_err = None
+                        break
                     raise
                 blocked = (body.get("promptFeedback") or {}).get("blockReason")
                 cands = body.get("candidates") or []

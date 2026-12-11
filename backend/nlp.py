@@ -87,7 +87,19 @@ class TopicMatcher:
         return {g: v / norm for g, v in vec.items()} if norm else {}
 
     def scores(self, text: str) -> dict[str, float]:
-        """คืน {หัวข้อ: คะแนน 0-1} ของทุกหัวข้อ"""
+        """คืน {หัวข้อ: คะแนน 0-1} ของทุกหัวข้อ
+        g7: จำผลของข้อความเดิมไว้ (ข้อความเดียวถูกให้คะแนนซ้ำ 4-5 ครั้งต่อการตอบ 1 ครั้ง) ผลเหมือนเดิมทุกตัวเลข คืนสำเนาเสมอ"""
+        memo = self.__dict__.setdefault("_memo", {})
+        hit = memo.get(text)
+        if hit is not None:
+            return dict(hit)
+        out = self._scores(text)
+        if len(memo) >= 512:
+            memo.clear()
+        memo[text] = out
+        return dict(out)
+
+    def _scores(self, text: str) -> dict[str, float]:
         q = self._vector(features(text))
         if not q:
             return {}

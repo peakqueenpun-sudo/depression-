@@ -11,6 +11,7 @@
   - ผู้ใช้ไม่ได้ขอคำแนะนำ -> ไม่คืนเอกสารคำแนะนำและไม่ส่ง options
 """
 import array
+import heapq
 import json
 import math
 import re
@@ -63,6 +64,17 @@ class _Index:
         return {g: x / n for g, x in v.items()} if n else {}
 
     def key_scores(self, text: str) -> dict:
+        """g7: จำผลของข้อความเดิม (ต่อ 1 คำตอบค้นข้อความเดียวกัน 2-3 ครั้ง) ผลเหมือนเดิม คืนสำเนาเสมอ"""
+        memo = self.__dict__.setdefault("_memo", {})
+        hit = memo.get(text)
+        if hit is None:
+            hit = self._key_scores(text)
+            if len(memo) >= 256:
+                memo.clear()
+            memo[text] = hit
+        return dict(hit)
+
+    def _key_scores(self, text: str) -> dict:
         acc = [0.0] * len(self.keys)  # list เร็วกว่า dict ราว 2 เท่า (ไม่ต้องใช้ numpy)
         for g, w in self.qvec(text).items():
             p = self.post.get(g)
@@ -146,7 +158,7 @@ def search(text: str) -> list[tuple[float, int, str]]:
     if not idx:
         return []
     ks = idx.key_scores(text)
-    cand = [k for k, _ in sorted(ks.items(), key=lambda x: x[1], reverse=True)[:CAND_K]]
+    cand = [k for k, _ in heapq.nlargest(CAND_K, ks.items(), key=lambda x: x[1])]  # g7: เท่ากับ sorted(...)[:50] (ลำดับเสมอเหมือนเดิม) แต่ไม่ต้องเรียงทั้งหมด
     emb = _rerank(text, cand)
     layer = "tfidf+emb" if emb else "tfidf"
     best = {}

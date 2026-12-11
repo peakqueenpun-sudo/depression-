@@ -82,8 +82,25 @@ def _age_band(conn, user_id):
 # แปลงเป็น JSON ตอบกลับ ถ้าต้องการ error ให้ raise ApiError(status, "ข้อความ")
 # =====================================================================
 
+_local_warm = {"done": False}
+
+
+def _warm_local() -> None:
+    """g7 โหลดคลัง RAG + ตัวจับหัวข้อ/วิกฤตไว้ก่อน (เดิมโหลดตอนข้อความแรก ทำให้ข้อความแรกหลังเว็บตื่นช้าขึ้นราว 1 วินาทีบน Render)"""
+    try:
+        from . import crisis, nlp, rag_v39
+        rag_v39.index()
+        nlp.get_matcher()
+        crisis._get_crisis_matcher()
+    except Exception as err:  # noqa: BLE001  โหลดไม่สำเร็จ -> ข้อความแรกจะโหลดเองเหมือนเดิม
+        print(f"โหลดคลังล่วงหน้าไม่สำเร็จ: {type(err).__name__}: {err}")
+
+
 def warm_async() -> str:
     """v70 สั่งโหลดโมเดล Ollama ล่วงหน้า (เธรดแยก คืนทันที) ไม่สำเร็จก็ไม่กระทบคำขอนี้"""
+    if not _local_warm["done"] and os.environ.get("G7_WARM_LOCAL", "1") == "1":
+        _local_warm["done"] = True
+        threading.Thread(target=_warm_local, daemon=True, name="warm-local").start()
     try:
         from .select_adapt import warm_async as _w
         return _w()

@@ -1808,20 +1808,34 @@ KNOW_LINES = {SLEEP_PILL_LINE, GAME_LINE, RELATIVE_Q_LINE, SLEEP_NEXT_LINE, PANI
 ANNOYED_REPEAT_RE = re.compile(r"ก็บอก(แล้ว|ว่า|ไปแล้ว)|บอกไปแล้ว|บอกแล้วไง|บอกแล้วนะ|พูดไปแล้ว|ตอบไปแล้ว|ถามซ้ำ|ถามอีกแล้ว")
 ASKS_BACK_RE = re.compile(r"(อะไร|ไหน|ยังไง|อย่างไร|บ้าง|แค่ไหน|ไหม|มั้ย|หรือเปล่า|เหรอ)\s?(ครับ|คะ|นะครับ)?\s?\??$")
 ANNOYED_LINE = "ขอโทษครับที่ถามซ้ำ ไม่ต้องเล่าใหม่ก็ได้นะครับ"
+# g7 ผู้ใช้บอกว่าลองแล้วไม่ได้ผล แล้วหงุดหงิดที่ถูกถามซ้ำ: เดิมเหลือแค่คำขอโทษ (Ollama เขียนประโยครับรู้ไว้ แต่ Gemini มักเขียนเป็นขอโทษ+ถามกลับ ซึ่งถูกตัดทั้งคู่)
+TRIED_FAIL_RE = re.compile(r"แล้ว\s*(แต่)?\s*(ก็)?\s*(ยัง)?(ไม่ได้ผล|ไม่หาย|ไม่ช่วย|ไม่ดีขึ้น|ไม่เวิร์ก|ไม่เวิร์ค|ไม่เห็นได้ผล)|ไม่ได้ผล|ไม่ช่วยอะไร")
+TRIED_LINE = "วิธีที่ลองมาแล้วยังไม่ช่วย ไม่ได้แปลว่าคุณทำผิดนะครับ บางเรื่องต้องใช้มากกว่าวิธีง่ายๆ"
 SLEEP_DOC_LINE = "ถ้านอนไม่หลับติดต่อกันหลายสัปดาห์จนกระทบชีวิตประจำวัน ลองปรึกษาหมอได้นะครับ มีวิธีรักษาที่ช่วยได้ ไม่ใช่แค่ยานอนหลับ"
 # v98 บอทเคยตอบว่า "ผมเป็น AI เลยจำบทสนทนาได้ทั้งหมด" (เกินจริง)
 MEMORY_OVERCLAIM_RE = re.compile(r"จำ\S{0,25}ได้(ทั้งหมด|ทุกอย่าง|ทุกเรื่อง|หมด)|จำได้เสมอ|ไม่มีวันลืม|ถูกออกแบบ(มา)?ให้จำ")
 MEMORY_LINE = "ผมจำเรื่องที่คุณเล่าในแชตนี้ได้ครับ แต่ถ้าเป็นเรื่องที่คุยกันวันก่อน ผมอาจจำได้ไม่ครบ เล่าสั้นๆ อีกทีได้นะครับ"
 
 
+def _g7_asks(p: str) -> bool:
+    """g7 คำถามที่ ASKS_BACK_RE ไม่จับ ("ตอนนี้ทำอะไรอยู่ถึงยังนอนไม่ได้ครับ") ผู้ใช้เพิ่งบ่นว่าถูกถามซ้ำ -> ไม่ถามต่อ
+    ประโยคสะท้อนความรู้สึกที่มีคำว่าอะไร/ไหน ("ไม่รู้จะทำอะไรดี คงเหนื่อยมากเลยนะครับ") ไม่นับเป็นคำถาม"""
+    p = p.strip()
+    if os.environ.get("G7_ANNOYED_Q", "1") != "1" or not QUESTION_RE.search(p):
+        return False
+    return not re.search(r"คง\S|นะครับ$|นะคะ$", p)
+
+
 def honest_fixes(parts: list[str], history: list[dict], last: str) -> list[str]:
     users = history_users(history)
     if ANNOYED_REPEAT_RE.search(last) and len(users) >= 2 \
             and not re.search(r"(กลัว|ถ้า|จะ|พอ|เพิ่ง|เคย)\s?(ก็)?(บอก|พูด|ตอบ)(ไป)?แล้ว", last):  # v114
-        kept = [p for p in parts if not ASKS_BACK_RE.search(p.strip())
+        kept = [p for p in parts if not ASKS_BACK_RE.search(p.strip()) and not _g7_asks(p)
                 and not (os.environ.get("G6_ANNOYED", "1") == "1" and p.startswith("ขอโทษ"))]
         # g6 กล่องขอโทษของ LLM ("ขอโทษครับที่ผมแนะนำซ้ำ ทั้งที่บอกไปแล้ว...") เคยถูกตัดหัวเหลือครึ่งประโยค -> ไม่เอากล่องนั้น
         parts = [ANNOYED_LINE] + kept[:1]
+        if not kept and os.environ.get("G7_TRIED", "1") == "1" and TRIED_FAIL_RE.search(" ".join(users[-3:])):
+            parts.append(TRIED_LINE)  # g7 กล่องของ LLM ถูกตัดหมด (ขอโทษ + ถามกลับ) -> ยังรับรู้สิ่งที่ผู้ใช้ลองมาแล้ว
         if re.search(r"นอนไม่หลับ|หลับยาก|นอนไม่ค่อยหลับ", " ".join(users[-4:])):
             parts.append(SLEEP_DOC_LINE)
     bad = [p for p in parts if MEMORY_OVERCLAIM_RE.search(p)]
