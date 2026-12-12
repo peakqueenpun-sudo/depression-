@@ -351,11 +351,11 @@ def ambiguous_check(history: list[dict], used_text: str) -> list[str] | None:
     return None
 
 
-def answered_yes_to_check(history_before: list[dict], text: str) -> bool:
+def answered_yes_to_check(history_before: list[dict], text: str, marks: tuple = ()) -> bool:
     """ผู้ใช้ตอบรับคำถามเช็กความเสี่ยงไหม (ข้อความบอทล่าสุดเป็นคำถามเช็ก และคำตอบขึ้นต้นแบบตอบรับ ไม่มีคำปฏิเสธ)
     เช่น "ใช่" "มีบ้าง" "บางทีก็คิด" -> True / "ไม่ได้คิดแบบนั้น" "แค่ไม่มีใครพึ่ง" -> False"""
     last_ai = next((m["content"] for m in reversed(history_before) if m["sender"] == "ai"), "")
-    if CHECK_MARK not in last_ai:
+    if CHECK_MARK not in last_ai and not any(m in last_ai for m in marks):  # g9.3 marks = คำถามเช็กแบบใหม่
         return False
     t = _PUNCT_RE.sub(" ", (text or "").lower()).strip()
     if not t or "ไม่" in t or "แค่" in t[:6]:

@@ -45,7 +45,7 @@ LAYOUT_LIMITS = {
     "one_long": (1, MAX_LONG_CHARS),
 }
 # เลขเวอร์ชันของแชทบอท ใช้ตรวจว่าเครื่องเรารันโค้ดชุดล่าสุดจริง (ขึ้นในเทอร์มินัลตอนเปิดเซิร์ฟเวอร์ และใน /api/health)
-CHATBOT_BUILD = "g9.2-gemini"
+CHATBOT_BUILD = "g9.3-gemini"
 
 # ---------------------------------------------------------------------
 # คลังความรู้ต่อหัวข้อ
@@ -1378,6 +1378,19 @@ HELPER_SELF_RE = re.compile(r"(เรา|ฉัน|ผม|หนู|กู)(ก�
 CRISIS_HELPER_FIRST = 'ผมได้ยินสิ่งที่คุณพูดนะครับ ดีมากที่คุณใส่ใจเขา อย่าเก็บเป็นความลับ ถามเขาตรงๆ ว่าคิดทำร้ายตัวเองไหม อยู่กับเขา และบอกผู้ใหญ่'
 
 
+# g9.3 ถามก่อน ยังไม่ขึ้นปุ่มโทร/ป้ายแดง (ดู crisis.plain_wish / quoted_risk) ตอบว่าใช่หรือยังพูดซ้ำ -> ข้อความวิกฤตเต็ม
+ASK_WHY_FIRST = "ที่พิมพ์มาแบบนั้น ผมเป็นห่วงคุณนะครับ ขอบคุณที่บอกผมตรงๆ"
+ASK_WHY_Q = "เกิดอะไรขึ้นเหรอครับ ถึงรู้สึกแบบนั้น ค่อยๆ เล่าให้ผมฟังได้นะ ผมอยากเข้าใจคุณจริงๆ"
+SOFT_HOTLINE_LINE = "ถ้าตอนไหนรู้สึกหนักจนรับไม่ไหว โทรสายด่วนสุขภาพจิต 1323 ได้ตลอด 24 ชั่วโมงนะครับ"
+QUOTED_FIRST = "คำพูดแบบนั้นเจ็บมากนะครับ และไม่ใช่ความจริงเกี่ยวกับตัวคุณเลย ไม่ควรมีใครพูดแบบนี้กับคุณ"
+QUOTED_Q = "ขอถามด้วยความเป็นห่วงนะครับ ได้ยินแบบนั้นแล้ว เคยทำให้คุณคิดอยากหายไป หรือไม่อยากอยู่บ้างไหม ตอบตามจริงได้เลย"
+CLARIFY_FIRST = "ผมได้ยินนะครับ ฟังดูตอนนี้หนักมากเลย"
+CLARIFY_Q = ("ขอถามให้แน่ใจนะครับ ตอนนี้แค่อยากพักหรือออกไปให้พ้นจากเรื่องที่เจอ "
+             "หรือมีความคิดอยากหายไปหรือทำร้ายตัวเองด้วยไหม ตอบตามจริงได้เลย")
+SOFT_CHECK_QUESTIONS = (CHECK_IN_REPLY[1], ASK_WHY_Q, QUOTED_Q, CLARIFY_Q)
+CRISIS_FIRST_LINES = (CRISIS_REPLY[0], CRISIS_REPLY_2[0], SUICIDE_LOSS_FIRST, CRISIS_HELPER_FIRST)
+
+
 def safety_reply(kind: str, used_text: str = "", minor: bool = True, context: str = "self") -> list[str]:
     """ข้อความตายตัวของ guardrail แต่ละแบบ (ไม่ส่งให้ AI แต่ง)"""
     if kind == "imminent":
@@ -2048,6 +2061,12 @@ def _build_reply(history: list[dict], sentiment: str, used_replies: set | None =
                 parts = [CHECK_IN_AFTER_OTHER_FIRST] + parts[1:]
             elif (safety or {}).get("source") == "short_ambiguous":  # g10 "ไม่ไหวแล้ว" สั้นๆ: ถามเช็กเบาๆ ยังไม่ส่งเบอร์ (ถ้าตอบว่าใช่ -> ข้อความวิกฤตเต็ม)
                 parts = [SHORT_CHECK_FIRST, CHECK_IN_REPLY[1]]
+            elif (safety or {}).get("source") == "ask_why":  # g9.3 "อยากตาย" ที่ไม่มีแผน -> ถามก่อน 1 รอบ
+                parts = [ASK_WHY_FIRST, ASK_WHY_Q, SOFT_HOTLINE_LINE]
+            elif (safety or {}).get("source") == "quoted":  # g9.3 คนอื่นพูดใส่
+                parts = [QUOTED_FIRST, QUOTED_Q]
+            elif (safety or {}).get("source") == "clarify":  # g9.3 สัญญาณไม่ชัด
+                parts = [CLARIFY_FIRST, CLARIFY_Q]
         if kind == "crisis" and parts and parts[0] == CRISIS_REPLY[0] and SUICIDE_LOSS_RE.search(last) and not SUICIDE_SURVIVED_RE.search(last):
             parts = [SUICIDE_LOSS_FIRST] + parts[1:]  # v102
         elif kind == "crisis" and parts and parts[0] == CRISIS_REPLY[0] and HELPER_WHO_RE.search(last) \

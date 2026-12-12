@@ -11,6 +11,7 @@ for k in ("GEMINI_API_KEYS", "GEMINI_KEYS_FILE", "GEMINI_API_KEY", "LLM_FALLBACK
           "G5_COMPACT", "G5_MERGED_CRISIS", "G5_RAG", "G5_RISK_TEST", "G1_GEMINI_HINT"):
     os.environ.pop(k, None)
 os.environ["EMBED_PROVIDER"] = "none"
+os.environ["G93_SOFT"] = "0"  # g9.3 ทดสอบกลไกรวมตัวตรวจวิกฤตของ g5 (การถามก่อนทดสอบใน test_soft)
 from backend import understand as U  # noqa: E402
 
 fails = 0

@@ -11,6 +11,7 @@
 และ "depression_severity" แปลงจากเกณฑ์ 9Q (4 ระดับ) จึงไม่มีค่า "Moderately Severe" (ดู severity_scale)
 """
 import json
+import os
 
 # เบอร์ที่ใช้ในปุ่มสายด่วน (ตรวจสอบแล้ว ณ ต.ค. 2569 — เบอร์เดียวกับในข้อความวิกฤตของ chatbot.py)
 HOTLINE_CARDS = [
@@ -46,6 +47,8 @@ def _safety_cards(crisis: dict) -> list[dict]:
     if kind == "abuse":
         return [dict(ABUSE_CARD), dict(HOTLINE_CARDS[0]), dict(POLICE_CARD)]
     if kind == "check_in":
+        if os.environ.get("G93_SOFT", "1") != "0":
+            return []  # g9.3 ถามเช็กอยู่ ยังไม่ขึ้นปุ่มโทร (ขึ้นเมื่อยืนยันว่าเสี่ยง)
         return [dict(HOTLINE_CARDS[0])]
     if kind == "crisis_third_party":
         return [dict(HOTLINE_CARDS[0]), dict(HOTLINE_CARDS[1])]

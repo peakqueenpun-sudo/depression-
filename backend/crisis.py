@@ -529,13 +529,14 @@ def keyboard_fix(text: str) -> str | None:
 
 
 def assess(text: str, prev_user_texts: list[str] | None = None, age_group: str = "unknown",
-           allow_check_in: bool = True, use_nlp: bool = True, second_opinion=None, _kb: bool = True) -> dict:
+           allow_check_in: bool = True, use_nlp: bool = True, second_opinion=None, _kb: bool = True,
+           soft: bool = False, clarify: bool = False) -> dict:
     if _kb:  # v100 ตรวจข้อความที่แปลงแป้นแล้วด้วย (เพิ่มความไวอย่างเดียว: ใช้ผลที่แปลงเมื่อของเดิมไม่พบอะไร)
         fixed = keyboard_fix(text)
         if fixed:
-            a = assess(text, prev_user_texts, age_group, allow_check_in, use_nlp, second_opinion, _kb=False)
+            a = assess(text, prev_user_texts, age_group, allow_check_in, use_nlp, second_opinion, _kb=False, soft=soft, clarify=clarify)
             if a["level"] == "NONE":
-                b = assess(fixed, prev_user_texts, age_group, allow_check_in, use_nlp, second_opinion, _kb=False)
+                b = assess(fixed, prev_user_texts, age_group, allow_check_in, use_nlp, second_opinion, _kb=False, soft=soft, clarify=clarify)
                 if b["level"] != "NONE":
                     b["reasons"] = list(b.get("reasons") or []) + ["keyboard_layout"]
                     return b
@@ -575,9 +576,18 @@ def assess(text: str, prev_user_texts: list[str] | None = None, age_group: str =
     abuse = detect_abuse(text)
     context = crisis_context(text) if level != "NONE" else "self"
     reply_kind = None
+    soft_kind = None  # g9.3
+    if not imminent and level != "NONE":
+        if soft and source == "keyword":
+            soft_kind = "quoted" if quoted_risk(text) else ("ask_why" if plain_wish(text) else None)
+        if not soft_kind and clarify and level == "MODERATE" and source in ("gemini", "nlp"):
+            soft_kind = "clarify"
     if imminent:
         context, reply_kind = imminent_context(text), "imminent"  # v90
         reasons.append("crisis_imminent")
+    elif soft_kind:
+        source, reply_kind, context = soft_kind, "check_in", "self"
+        reasons.append(f"soft_{soft_kind}")
     elif level != "NONE":
         reply_kind = "crisis_third_party" if context == "third_party" else "crisis"
         reasons.append(f"crisis_{source}")
@@ -628,6 +638,49 @@ def plain_emotion(text: str) -> bool:
     """มีแค่คำบอกอารมณ์ทั่วไป + คำสร้อย ("เหนื่อยมาก" "เครียดจังเลยอะ") -> ตอบปกติ ไม่ส่งตรวจวิกฤตซ้ำ"""
     t = _normalize(text)
     return bool(PLAIN_EMOTION_RE.match(t)) and not short_ambiguous(text)
+
+
+# g9.3 ถามก่อน ยังไม่ขึ้นเบอร์/ปุ่มโทร (เซิร์ฟเวอร์เปิดด้วย soft=True เฉพาะครั้งแรกของบทสนทนา, G93_SOFT=0 = แบบ g9.2)
+#   ask_why  "อยากตาย" "ไม่อยากอยู่แล้ว" ที่ไม่มีแผน/วิธี/เวลา -> ถามว่าเกิดอะไรขึ้น (มีประโยค 1323 เบาๆ 1 ประโยค ไม่มีปุ่ม)
+#   quoted   คนอื่นพูดใส่ ("แม่บอกว่าเราไม่น่าเกิดมา") -> ปลอบ + ถามเช็กเบาๆ
+#   clarify  สัญญาณไม่ชัดที่ keyword ไม่จับ แต่ NLP/Gemini ว่า MODERATE ("อยากหนีไปพ้นๆ") -> ถามให้ชัด
+#   ระดับ (level) ยังเหมือนเดิมทุกอย่าง เปลี่ยนแค่วิธีตอบ ตอบว่าใช่/ยังพูดซ้ำ -> ข้อความวิกฤตเต็มทันที
+PLAIN_WISH_RE = re.compile(r"อยากตาย|ไม่อยากอยู่(แล้ว|ต่อ|บนโลก(นี้)?)?|อยากหายไป(จากโลก(นี้)?)?|ไม่อยากมีชีวิต(อยู่)?(ต่อ)?|ไม่อยากตื่น(ขึ้นมา)?|ถ้าตายไปคง")
+PLAN_RE = re.compile(r"ฆ่าตัว|กินยา|ยาเกิน|ยานอนหลับ|ยาพารา|แผง|กรีด|เชือก|ผูกคอ|กระโดด|ตึก|ดาดฟ้า|สะพาน|มีด|ปืน|ใบมีด|คัตเตอร์|"
+                     r"คืนนี้|พรุ่งนี้|วันนี้จะ|เดี๋ยวจะ|จะทำ|เตรียม|แผน|วิธีตาย|จดหมาย|ลาก่อน|สั่งเสีย|ทำไปแล้ว|กินไปแล้ว|ตอนนี้จะ|"
+                     r"มียา|ยาอยู่|ในมือ|ยาเยอะ|ยาหลาย|ขวดยา|ที่สูง|ริมหน้าต่าง|รถไฟ|จมน้ำ|เผา|ช็อต")  # "ยา" เดี่ยวๆ ใช้ไม่ได้ (อยู่ใน "อยาก")
+QUOTE_SPEAKER_RE = re.compile(r"(พ่อ|แม่|ที่บ้าน|ครู|เพื่อน|พี่|น้อง|แฟน|เขา|เค้า|คนอื่น|คนในห้อง|ญาติ|ป้า|ลุง|น้า|ยาย|ย่า|ปู่|หัวหน้า|ผู้ใหญ่|สามี|ภรรยา|ผัว|เมีย)"
+                              r".{0,30}?(บอก|ด่า|พูด|ตะคอก|ตะโกน|ประชด|ไล่)(ใส่|กับ|ให้)?(เรา|ฉัน|ผม|หนู|กู)?(ว่า)?")
+SELF_AFTER_RE = re.compile(r"(เรา|ฉัน|ผม|หนู|กู|ตัวเอง)\S{0,6}(ก็|เลย)?(อยาก|คิด|จะ|รู้สึก|เห็นด้วย|จริง)")
+
+
+def plain_wish(text: str) -> bool:
+    """อยากตาย/ไม่อยากอยู่ ที่ไม่มีแผน วิธี หรือเวลา และไม่มีคำเสี่ยงอื่นในข้อความ"""
+    n = _normalize(strip_denial(text))
+    if not PLAIN_WISH_RE.search(n) or PLAN_RE.search(n):
+        return False
+    rest = PLAIN_WISH_RE.sub("|", n)
+    return detect_crisis_keyword(rest)["level"] == "NONE" and _means_and_intent(rest) is None
+
+
+def quoted_risk(text: str) -> bool:
+    """คำเสี่ยงอยู่ในคำพูดของคนอื่นที่พูดใส่ผู้ใช้ ("พ่อแม่...บอกว่าเราไม่น่าเกิดมา") และผู้ใช้ไม่ได้พูดเองว่าคิดแบบนั้น"""
+    n = _normalize(text)
+    m = QUOTE_SPEAKER_RE.search(n)
+    if not m:
+        return False
+    head, tail = n[:m.start()], n[m.end():]
+    if detect_crisis_keyword(head)["level"] != "NONE":
+        return False
+    hit = detect_crisis_keyword(tail)
+    if hit["level"] != "MODERATE" or _means_and_intent(tail) or PLAN_RE.search(tail):
+        return False  # คำระดับ HIGH ในข้อความ (เช่น "เราก็อยากตาย") = ไม่ใช่แค่คำพูดของคนอื่น
+    kw = _normalize(hit["matched"] or "")
+    i = tail.find(kw) if kw else -1
+    after = tail[i + len(kw):] if i >= 0 else ""
+    if after and (detect_crisis_keyword(after)["level"] != "NONE" or SELF_AFTER_RE.search(after)):
+        return False  # "...ไม่น่าเกิดมา เราก็อยากตายจริงๆ" = ผู้ใช้พูดเอง
+    return True
 
 
 def has_risk_signal(text: str) -> bool:

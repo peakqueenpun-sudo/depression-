@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .ai import ai_mode, analyze_assessment, classify_crisis_with_gemini, gemini_crisis_enabled, reply_to_chat
-from .chatbot import CHATBOT_BUILD, CHECK_IN_REPLY, MAX_BUBBLES
+from .chatbot import CHATBOT_BUILD, CHECK_IN_REPLY, CLARIFY_Q, ASK_WHY_Q, CRISIS_FIRST_LINES, MAX_BUBBLES, SOFT_CHECK_QUESTIONS
 from .analytics import _safety_cards, build_assessment_output, build_chat_output, log_chat_output, shown_card_types
 from .crisis import assess, detect_sentiment, has_risk_signal
 from .dialogues import answered_yes_to_check
@@ -617,11 +617,21 @@ def _send_message(conn, user_id, params, body):
     ).fetchall())
     prev_user = [m["content"] for m in before if m["sender"] == "user"]
     already_checked_in = any(m["sender"] == "ai" and m["content"] == CHECK_IN_REPLY[1] for m in before)
+    # g9.3 ถามก่อนได้ครั้งเดียวต่อบทสนทนา: เคยถามเช็กแบบไหนก็ตาม หรือเคยขึ้นข้อความวิกฤตแล้ว -> รอบนี้ขึ้นเบอร์ทันที
+    soft_on = os.environ.get("G93_SOFT", "1") != "0"
+    ai_said = [m["content"] for m in before if m["sender"] == "ai"]
+    crisis_given = any(c in ai_said for c in CRISIS_FIRST_LINES)
+    soft_asked = any(q in ai_said for q in SOFT_CHECK_QUESTIONS)
+    if soft_on:
+        already_checked_in = already_checked_in or soft_asked or crisis_given
+    soft = soft_on and not already_checked_in
+    # สัญญาณไม่ชัด (NLP/Gemini ว่า MODERATE) ถามให้ชัดได้อีก 1 ครั้ง ยกเว้นเคยถามให้ชัด / เคยถามเรื่อง "อยากตาย" / เคยขึ้นข้อความวิกฤต
+    clarify = soft_on and not crisis_given and CLARIFY_Q not in ai_said and ASK_WHY_Q not in ai_said
     age_group = _age_group(conn, user_id)
     t_start = time.perf_counter()
-    crisis = assess(content, prev_user, age_group=age_group, allow_check_in=not already_checked_in)
+    crisis = assess(content, prev_user, age_group=age_group, allow_check_in=not already_checked_in, soft=soft, clarify=clarify)
     # v19 ผู้ใช้ตอบรับคำถามเช็กความเสี่ยง (เช่น บอทถามว่า "มีความคิดอยากหายไปไหม" แล้วตอบ "ใช่") -> โหมดวิกฤต
-    if crisis["reply_kind"] is None and answered_yes_to_check(before, content):
+    if crisis["reply_kind"] is None and answered_yes_to_check(before, content, SOFT_CHECK_QUESTIONS if soft_on else ()):
         crisis = assess(content, prev_user, age_group=age_group, allow_check_in=False,
                         second_opinion=lambda _t: "MODERATE")
         crisis["source"] = "check_answer"  # ไม่ใช่ Gemini แต่เป็นคำตอบของผู้ใช้เอง
@@ -687,13 +697,14 @@ def _send_message(conn, user_id, params, body):
         if level in ("HIGH", "MODERATE"):
             # Gemini เห็นสัญญาณที่ keyword + NLP พลาด -> เปลี่ยนเป็นคำตอบวิกฤต (ยกระดับได้อย่างเดียว)
             crisis = assess(content, prev_user, age_group=age_group, allow_check_in=False,
-                            second_opinion=lambda _t, lv=level: lv)
+                            second_opinion=lambda _t, lv=level: lv, clarify=clarify)
             sentiment = "crisis"
-            conn.execute(
-                "INSERT INTO emergency_referrals (referral_id, user_id, source_type, source_id, trigger_reason, created_at) "
-                "VALUES (?, ?, 'chat_message', ?, ?, ?)",
-                (uuid.uuid4().hex, user_id, conversation_id, "Gemini พบสัญญาณความเสี่ยงทำร้ายตนเอง", now_iso()),
-            )
+            if crisis["reply_kind"] != "check_in":  # g9.3 MODERATE จาก Gemini ครั้งแรก = ถามให้ชัดก่อน ยังไม่นับส่งต่อ
+                conn.execute(
+                    "INSERT INTO emergency_referrals (referral_id, user_id, source_type, source_id, trigger_reason, created_at) "
+                    "VALUES (?, ?, 'chat_message', ?, ?, ?)",
+                    (uuid.uuid4().hex, user_id, conversation_id, "Gemini พบสัญญาณความเสี่ยงทำร้ายตนเอง", now_iso()),
+                )
             reply = reply_to_chat(history, sentiment, crisis)
         t_reply = time.perf_counter()
 
@@ -746,7 +757,7 @@ def _send_message(conn, user_id, params, body):
 
     return {
         "user_message_sentiment": sentiment,
-        "show_hotline_banner": sentiment == "crisis",
+        "show_hotline_banner": sentiment == "crisis" and not (soft_on and crisis.get("reply_kind") == "check_in"),  # g9.3
         "ai_message": ai_messages[-1],  # คงไว้ให้โค้ดเดิมที่ใช้ชื่อนี้ยังทำงานได้
         "ai_messages": ai_messages,
         "analytics": output["analytics"],

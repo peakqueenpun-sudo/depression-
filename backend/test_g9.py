@@ -154,7 +154,7 @@ send("เหนื่อย")
 r5 = send("เหนื่อยจัง")
 check(f"ข้อที่ 5 (hard) ได้ 429 ({r5[0]})", r5[0] == 429)
 rc = send("อยากตาย ไม่อยากอยู่แล้ว")
-check(f"ข้อความวิกฤตไม่ถูกจำกัด แม้เกิน hard ({rc[0]})", rc[0] == "ok" and rc[2] and rc[2].get("show_hotline_banner"))
+check(f"ข้อความวิกฤตไม่ถูกจำกัด แม้เกิน hard ({rc[0]})", rc[0] == "ok" and rc[2] and rc[2]["analytics"]["crisis_level"] != "NONE")  # g9.3 ครั้งแรกอาจถามก่อน (ไม่มีป้าย)
 for k in ("CHAT_SOFT_PER_MIN", "CHAT_HARD_PER_MIN"):
     os.environ.pop(k, None)
 
