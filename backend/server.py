@@ -516,10 +516,31 @@ def h_create_conversation(conn, user_id, params, body):
 
 
 def h_list_conversations(conn, user_id, params, body):
-    return rows(conn.execute(
-        "SELECT conversation_id, status, started_at, ended_at FROM chat_conversations WHERE user_id = ? ORDER BY started_at DESC",
+    """g9 ประวัติการคุย: ส่งเฉพาะบทสนทนาที่ผู้ใช้พิมพ์อย่างน้อย 1 ข้อความ เรียงจากที่คุยล่าสุด
+    พร้อมข้อความแรกของผู้ใช้ (ตัวอย่าง) ข้อความล่าสุด จำนวนข้อความ และเวลาคุยล่าสุด ใช้กับหน้า "ประวัติ" -> คุยต่อ"""
+    out = rows(conn.execute(
+        """
+        SELECT c.conversation_id, c.status, c.started_at, c.ended_at,
+               COUNT(m.message_id) AS message_count,
+               SUM(CASE WHEN m.sender = 'user' THEN 1 ELSE 0 END) AS user_count,
+               MAX(m.created_at) AS last_message_at,
+               (SELECT content FROM chat_messages f WHERE f.conversation_id = c.conversation_id AND f.sender = 'user'
+                ORDER BY f.created_at ASC, f.message_id ASC LIMIT 1) AS first_user_message,
+               (SELECT content FROM chat_messages l WHERE l.conversation_id = c.conversation_id
+                ORDER BY l.created_at DESC, l.message_id DESC LIMIT 1) AS last_message
+        FROM chat_conversations c LEFT JOIN chat_messages m ON m.conversation_id = c.conversation_id
+        WHERE c.user_id = ?
+        GROUP BY c.conversation_id
+        HAVING user_count > 0
+        ORDER BY last_message_at DESC
+        """,
         (user_id,),
     ).fetchall())
+    for r in out:
+        for k in ("first_user_message", "last_message"):
+            t = " ".join((r.get(k) or "").split())
+            r[k] = t[:80] + ("…" if len(t) > 80 else "")
+    return out
 
 
 def _assert_owns_conversation(conn, conversation_id, user_id):

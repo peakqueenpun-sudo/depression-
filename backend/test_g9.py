@@ -75,6 +75,7 @@ os.environ.pop("RAG_EMB_FLOOR")
 os.environ.pop("RAG_EMB_CEIL")
 f, c = rag_v39.emb_scale("ollama")
 check("ollama ยังใช้ค่าเดิม (0.35, 1.0)", (f, c) == (0.35, 1.0))
+check("gemini ใช้ค่าที่วัดแล้ว (0.437, 1.083)", rag_v39.emb_scale("gemini") == (0.437, 1.083))
 
 print("5) ปิด EMBED_PROVIDER -> ไม่เรียกอะไรเลย")
 os.environ["EMBED_PROVIDER"] = "none"
@@ -154,6 +155,30 @@ r5 = send("เหนื่อยจัง")
 check(f"ข้อที่ 5 (hard) ได้ 429 ({r5[0]})", r5[0] == 429)
 rc = send("อยากตาย ไม่อยากอยู่แล้ว")
 check(f"ข้อความวิกฤตไม่ถูกจำกัด แม้เกิน hard ({rc[0]})", rc[0] == "ok" and rc[2] and rc[2].get("show_hotline_banner"))
+for k in ("CHAT_SOFT_PER_MIN", "CHAT_HARD_PER_MIN"):
+    os.environ.pop(k, None)
+
+print("8) ประวัติการคุย (หน้า ประวัติ -> คุยต่อ)")
+CL.reset()
+os.environ["CHAT_SOFT_PER_MIN"] = "0"
+os.environ["CHAT_HARD_PER_MIN"] = "0"
+empty = S.h_create_conversation(conn, uid, {}, {})["conversation_id"]
+lst = S.h_list_conversations(conn, uid, {}, {})
+ids = [c["conversation_id"] for c in lst]
+check("บทสนทนาที่ยังไม่ได้พิมพ์ไม่ขึ้นในประวัติ", empty not in ids and cid in ids)
+row = next(c for c in lst if c["conversation_id"] == cid)
+check(f"มีข้อความแรก/ล่าสุด/จำนวน ({row['first_user_message'][:20]}, {row['user_count']})",
+      row["first_user_message"].startswith("วันนี้เรียนหนักมาก") and row["user_count"] >= 4 and row["last_message"] and row["last_message_at"])
+send("ขอเล่าต่อจากเมื่อกี้นะ")
+row2 = next(c for c in S.h_list_conversations(conn, uid, {}, {}) if c["conversation_id"] == cid)
+check("คุยต่อในบทสนทนาเดิมได้ (จำนวนข้อความเพิ่ม)", row2["user_count"] == row["user_count"] + 1)
+uid2 = S.h_register(conn, None, {}, {"display_name": "u2", "email": "t9b@test.th", "password": "pass-1234", "consent": True})["user"]["user_id"]
+check("ผู้ใช้อื่นไม่เห็นบทสนทนานี้", all(c["conversation_id"] != cid for c in S.h_list_conversations(conn, uid2, {}, {})))
+try:
+    S.h_list_messages(conn, uid2, {"id": cid}, {})
+    check("ผู้ใช้อื่นเปิดข้อความไม่ได้", False)
+except S.ApiError as e:
+    check(f"ผู้ใช้อื่นเปิดข้อความไม่ได้ ({e.status})", e.status in (403, 404))
 for k in ("CHAT_SOFT_PER_MIN", "CHAT_HARD_PER_MIN"):
     os.environ.pop(k, None)
 

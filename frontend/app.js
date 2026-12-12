@@ -933,13 +933,37 @@ async function downloadHistoryCsv() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// g9 ประวัติการคุยกับแชทบอท: แต่ละบทสนทนาแสดงเรื่องที่เริ่มคุย ข้อความล่าสุด และปุ่ม "คุยต่อ"
+function chatHistoryHtml(chats) {
+  const rowsHtml = chats.length === 0
+    ? `<div class="empty-state"><p>ยังไม่มีประวัติการคุยกับแชทบอท</p><a class="btn" href="#" data-nav="chat">เริ่มคุยกับแชทบอท</a></div>`
+    : chats.map((c) => `
+          <div class="history-item chat-history-item" data-conv="${escapeHtml(c.conversation_id)}" role="button" tabindex="0">
+            <span class="chat-history-text">
+              <span class="date">${fmtDate(c.last_message_at || c.started_at, { dateStyle: "medium", timeStyle: "short" })} · ${c.user_count} ข้อความ${c.status === "escalated" ? " · ⚠️ มีเรื่องที่ต้องดูแล" : ""}</span>
+              <strong>${escapeHtml(c.first_user_message || "บทสนทนา")}</strong>
+              ${c.last_message && c.last_message !== c.first_user_message ? `<span class="subtitle chat-history-last">ล่าสุด: ${escapeHtml(c.last_message)}</span>` : ""}
+            </span>
+            <span class="btn btn-secondary chat-history-go">คุยต่อ ›</span>
+          </div>`).join("");
+  return `
+    <div class="card" id="chat-history">
+      <div class="card-head"><h2 style="margin:0">ประวัติการคุยกับแชทบอท</h2></div>
+      <p class="subtitle" style="margin-top:0">กด "คุยต่อ" เพื่อกลับไปคุยเรื่องเดิม ใจดีจะเห็นสิ่งที่เคยเล่าไว้ในบทสนทนานั้น</p>
+      ${rowsHtml}
+    </div>`;
+}
+
 async function renderHistory() {
   wrap(`<p class="subtitle">กำลังโหลด...</p>`);
-  const items = await api("GET", "/assessments");
+  const [items, chats] = await Promise.all([
+    api("GET", "/assessments"),
+    api("GET", "/chat/conversations").catch(() => []),
+  ]);
 
   wrap(`
-    <h1>ประวัติการทำแบบประเมิน</h1>
-    <p class="subtitle">บันทึกผลการทำแบบประเมิน 9Q ของคุณทุกครั้ง</p>
+    <h1>ประวัติ</h1>
+    <p class="subtitle">ผลการทำแบบประเมิน 9Q ทุกครั้ง และบทสนทนากับแชทบอทที่กลับไปคุยต่อได้</p>
     ${items.length > 0 ? scoreChartHtml(items) : ""}
     <div class="card">
       <div class="card-head">
@@ -961,8 +985,18 @@ async function renderHistory() {
               .join("")
       }
     </div>
+    ${chatHistoryHtml(Array.isArray(chats) ? chats : [])}
   `);
 
+  app.querySelectorAll(".chat-history-item[data-conv]").forEach((el) => {
+    const go = () => navigate("chat", { conversation_id: el.dataset.conv });
+    el.addEventListener("click", go);
+    el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+  });
+  if (state.params && state.params.focus === "chat") {
+    const box = app.querySelector("#chat-history");
+    if (box) box.scrollIntoView({ block: "start" });
+  }
   app.querySelectorAll(".history-item[data-id]").forEach((el) =>
     el.addEventListener("click", () => navigate("result", { id: el.dataset.id }))
   );
@@ -1007,11 +1041,32 @@ function satisfactionCardHtml() {
 }
 
 async function renderChat() {
-  wrap(`<p class="subtitle">กำลังเริ่มบทสนทนา...</p>`);
-  const conversation = await api("POST", "/chat/conversations");
   const ob = getOb(); // v38 ครั้งแรก
-  const messages = [{ message_id: "welcome", sender: "ai", content: "สวัสดีครับ ผมพร้อมรับฟังคุณอยู่ตรงนี้ วันนี้อยากเล่าอะไรให้ฟังบ้างไหมครับ?" }];
-  let showHotline = !!(ob && ob.risk);
+  // g9 คุยต่อจากหน้า "ประวัติ": เปิดบทสนทนาเดิม (ข้อความเก่าครบ บอทเห็นประวัติเดิม) แทนการเริ่มบทสนทนาใหม่
+  const resumeId = !ob && state.params && state.params.conversation_id;
+  wrap(`<p class="subtitle">${resumeId ? "กำลังโหลดบทสนทนาเดิม..." : "กำลังเริ่มบทสนทนา..."}</p>`);
+  let conversation;
+  let messages;
+  let resumed = false;
+  let resumedRisk = false;
+  if (resumeId) {
+    try {
+      const old = await api("GET", `/chat/conversations/${encodeURIComponent(resumeId)}/messages`);
+      conversation = { conversation_id: resumeId };
+      messages = old.map((m) => ({ message_id: m.message_id, sender: m.sender, content: m.content }));
+      resumedRisk = old.some((m) => m.sentiment_flag === "crisis");
+      const last = old.length ? old[old.length - 1].created_at : null;
+      messages.push({ message_id: "resume-note", sender: "note", content: `คุยต่อจากครั้งก่อน${last ? ` (${fmtDate(last, { dateStyle: "medium", timeStyle: "short" })})` : ""} ใจดีจำเรื่องที่เล่าไว้ในบทสนทนานี้ได้นะครับ` });
+      resumed = true;
+    } catch (err) {
+      showToast("เปิดบทสนทนาเดิมไม่ได้ เลยเริ่มบทสนทนาใหม่ให้นะครับ", 2500);
+    }
+  }
+  if (!resumed) {
+    conversation = await api("POST", "/chat/conversations");
+    messages = [{ message_id: "welcome", sender: "ai", content: "สวัสดีครับ ผมพร้อมรับฟังคุณอยู่ตรงนี้ วันนี้อยากเล่าอะไรให้ฟังบ้างไหมครับ?" }];
+  }
+  let showHotline = !!(ob && ob.risk) || resumedRisk;
   const BUBBLE_DELAY_MS = 500; // หน่วงระหว่างกล่องข้อความของบอท (เดิม 700)
   let sending = false;
   // v70 รอนาน (เช่น โมเดลบนคอมเพิ่งถูกปลุก) -> เปลี่ยนข้อความ "กำลังพิมพ์..." ให้รู้ว่าระบบไม่ได้ค้าง
@@ -1032,8 +1087,8 @@ async function renderChat() {
     slowTimers = [];
     typingText = TYPING;
   }
-  let satisfactionPrompted = false; // ถามไปแล้วหรือยัง (ถามแค่ครั้งเดียวต่อบทสนทนา)
-  let satisfactionResolved = false; // ตอบ (หรือกดข้าม) แล้ว ไม่ต้องโชว์การ์ดอีก
+  let satisfactionPrompted = resumed; // ถามไปแล้วหรือยัง (ถามแค่ครั้งเดียวต่อบทสนทนา) g9 คุยต่อ = ไม่ถามซ้ำ
+  let satisfactionResolved = resumed; // ตอบ (หรือกดข้าม) แล้ว ไม่ต้องโชว์การ์ดอีก (g9 คุยต่อ: บทสนทนานี้เคยถามไปแล้ว)
   let satisfactionSubmitting = false;
 
   // v35 ช่องพิมพ์พร้อมพิมพ์ตลอด: วาดทั้งหน้าครั้งเดียว หลังจากนั้นอัปเดตเฉพาะส่วนที่เปลี่ยน (กล่องข้อความ/แบนเนอร์/การ์ดคะแนน)
@@ -1050,14 +1105,16 @@ async function renderChat() {
 
   function bubblesHtml() {
     return messages
-      .map((m) => `<div class="msg ${m.sender === "user" ? "user" : "ai"}">${escapeHtml(m.content)}</div>${actionCardsHtml(m.action_cards)}${m.debug ? `<div class="g9-debug" style="font-size:0.72rem;color:#888;margin:-0.2rem 0 0.6rem 0.4rem">${escapeHtml(m.debug)}</div>` : ""}`)
+      .map((m) => m.sender === "note" ? `<div class="chat-note">${escapeHtml(m.content)}</div>` : `<div class="msg ${m.sender === "user" ? "user" : "ai"}">${escapeHtml(m.content)}</div>${actionCardsHtml(m.action_cards)}${m.debug ? `<div class="g9-debug" style="font-size:0.72rem;color:#888;margin:-0.2rem 0 0.6rem 0.4rem">${escapeHtml(m.debug)}</div>` : ""}`)
       .join("") + (sending ? `<div class="msg ai typing" id="typing">${escapeHtml(typingText)}</div>` : "");
   }
 
   function build() {
     wrap(`
       <h1>แชทบอทรับฟัง</h1>
-      <p class="subtitle">พื้นที่ปลอดภัยสำหรับระบายความรู้สึก</p>
+      <p class="subtitle">พื้นที่ปลอดภัยสำหรับระบายความรู้สึก${ob ? "" : resumed
+        ? ` · <a href="#" data-nav="chat" id="chat-new">เริ่มเรื่องใหม่</a>`
+        : ` · <a href="#" id="chat-old">คุยเรื่องเดิมต่อ</a>`}</p>
       ${ob ? `<div class="notice-box onboard-chat">
         <p style="margin:0 0 0.6rem">👋 ขั้นสุดท้ายของการเริ่มใช้งาน: ลองเล่าให้ PSYNEST ฟังได้เลย เรื่องเล็กหรือใหญ่ก็ได้ พอพร้อมแล้วกด "จบการคุยและดูผล" เพื่อดูผลประเมินของคุณ</p>
         <button class="btn" type="button" id="onboard-finish">จบการคุยและดูผล</button>
@@ -1078,6 +1135,8 @@ async function renderChat() {
     // กดปุ่มส่งแล้วโฟกัสไม่หลุดจากช่องพิมพ์ (คีย์บอร์ดมือถือไม่หุบ)
     sendBtn.addEventListener("mousedown", (e) => e.preventDefault());
     app.querySelector("#chat-form").addEventListener("submit", onSubmit);
+    const oldLink = app.querySelector("#chat-old");
+    if (oldLink) oldLink.addEventListener("click", (e) => { e.preventDefault(); navigate("history", { focus: "chat" }); });
     const finishBtn = app.querySelector("#onboard-finish");
     if (finishBtn) finishBtn.addEventListener("click", () => {
       const cur = getOb() || ob;
