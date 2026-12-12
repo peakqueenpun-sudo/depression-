@@ -3,7 +3,7 @@
 EMBED_PROVIDER (ตั้งใน .env / Render)
     none    ค่าเริ่มต้น: ไม่ใช้เวกเตอร์ (RAG ใช้แค่ TF-IDF ชั้นที่ 1)
     ollama  ใช้ Ollama บนเครื่อง (OLLAMA_URL, OLLAMA_EMBED_MODEL เช่น bge-m3) เหมาะกับรันในเครื่อง/ที่โรงเรียน
-    gemini  ใช้ Gemini embedding API (ต้องมี GEMINI_API_KEY, GEMINI_EMBED_MODEL) เหมาะกับ Render
+    gemini  ใช้ Gemini embedding API (คีย์ชุดเดียวกับแชท, GEMINI_EMBED_MODEL, GEMINI_EMBED_DIM=768) เหมาะกับ Render
             ข้อควรรู้: เปิดแล้วข้อความผู้ใช้ (หลังตัดข้อมูลส่วนตัวด้วย privacy.scrub) จะถูกส่งไป Google เพิ่มอีกครั้ง
             ต้องแจ้งในข้อความขอความยินยอม (PDPA) ก่อนเปิด
 
@@ -60,14 +60,48 @@ def embed(texts: list[str], p: str | None = None, timeout: float = 2.0, task: st
                                            "keep_alive": "30m"}, timeout, _ollama_headers())
         return [_unit(v) for v in body["embeddings"]]
     if p == "gemini":
-        key = os.environ.get("GEMINI_API_KEY", "").strip()
-        if not key:
-            raise RuntimeError("ไม่มี GEMINI_API_KEY")
-        model = os.environ.get("GEMINI_EMBED_MODEL", "gemini-embedding-001")
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:batchEmbedContents?key={key}"
-        task_type = "RETRIEVAL_QUERY" if task == "query" else "RETRIEVAL_DOCUMENT"
-        reqs = [{"model": f"models/{model}", "content": {"parts": [{"text": t}]}, "taskType": task_type,
-                 **({"outputDimensionality": dim} if dim else {})} for t in texts]
-        body = _post(url, {"requests": reqs}, timeout)
-        return [_unit(e["values"]) for e in body["embeddings"]]
+        return _gemini_embed(texts, timeout, task, dim)
     raise RuntimeError("EMBED_PROVIDER=none")
+
+
+_bad_keys: dict = {}   # g9: คีย์ที่เพิ่งโดน 429/403 -> เวลาที่จะลองใหม่ (ข้ามไปคีย์ถัดไปทันที ไม่เสียเวลารอ)
+
+
+def gemini_dim() -> int:
+    """g9: ความยาวเวกเตอร์ Gemini (ค่าเริ่มต้น 768 ไฟล์เล็ก 4.9 MB คุณภาพใกล้ 3072 ตามเอกสาร Google)"""
+    try:
+        return int(os.environ.get("GEMINI_EMBED_DIM", "768"))
+    except ValueError:
+        return 768
+
+
+def _gemini_embed(texts: list[str], timeout: float, task: str, dim: int | None) -> list[list[float]]:
+    """g9: ใช้คีย์ชุดเดียวกับแชท (GEMINI_API_KEYS / GEMINI_KEYS_FILE / GEMINI_API_KEY) สลับคีย์เมื่อโดนโควตา
+    ส่งคีย์ใน header (ไม่ใส่ใน URL จะได้ไม่หลุดไปใน log)"""
+    import time
+    import urllib.error
+    from .gemini_pool import keys as pool_keys
+    ks = pool_keys()
+    if not ks:
+        raise RuntimeError("ไม่มี GEMINI_API_KEY")
+    model = os.environ.get("GEMINI_EMBED_MODEL", "gemini-embedding-001")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:batchEmbedContents"
+    task_type = "RETRIEVAL_QUERY" if task == "query" else "RETRIEVAL_DOCUMENT"
+    reqs = [{"model": f"models/{model}", "content": {"parts": [{"text": t}]}, "taskType": task_type,
+             "outputDimensionality": dim or gemini_dim()} for t in texts]
+    now = time.time()
+    order = [k for k in ks if _bad_keys.get(k, 0) <= now] or ks
+    last = None
+    for key in order:
+        try:
+            body = _post(url, {"requests": reqs}, timeout,
+                         {"content-type": "application/json", "x-goog-api-key": key})
+            _bad_keys.pop(key, None)
+            return [_unit(e["values"]) for e in body["embeddings"]]
+        except urllib.error.HTTPError as err:
+            last = RuntimeError(f"Gemini embed HTTP {err.code}")
+            if err.code in (429, 403):
+                _bad_keys[key] = now + (60 if err.code == 429 else 3600)
+                continue
+            raise last from None
+    raise last or RuntimeError("Gemini embed ล้มเหลว")

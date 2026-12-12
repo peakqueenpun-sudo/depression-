@@ -96,27 +96,73 @@ def _old_vectors(safe: str, old_keys=None) -> dict:
         return {}
     meta = json.loads(meta_p.read_text(encoding="utf-8"))
     keys = meta.get("keys") or old_keys
-    if not keys or len(keys) != meta["n"] or _keys_sha(keys) != meta.get("keys_sha"):
+    if not keys or len(keys) != meta["n"] or _keys_sha(keys) != meta.get("vec_sha", meta.get("keys_sha")):
         return {}  # ไฟล์รุ่นเก่าที่ไม่ได้เก็บประโยคไว้ (หรือไม่ตรงกัน) -> คำนวณใหม่ทั้งหมด
     q, dim = array.array("b"), meta["dim"]
     q.frombytes(i8_p.read_bytes())
     return {k: [x * meta["scales"][i] for x in q[i * dim:(i + 1) * dim]] for i, k in enumerate(keys)}
 
 
-def build_embeddings(keys, prov, batch=32, old_keys=None):
+def originals_map(keys, key_aug):
+    """g9: เวกเตอร์เฉพาะประโยคที่ผู้พัฒนาเขียน (1,691 จาก 6,424) ประหยัดโควตา Gemini ฟรี (1,000 ประโยค/วัน/โปรเจกต์)
+    ประโยคที่ Ollama ขยาย -> ใช้เวกเตอร์ของประโยคต้นฉบับ, คำสำคัญ -> -1 (ตอนค้นใช้ต้นฉบับที่ดีที่สุดของเอกสารเดียวกัน)
+    วัดกับ bge-m3 (ชุดลับ 89 ประโยค): เต็ม ถูก 61 ผิด 3 | เฉพาะต้นฉบับ ถูก 61 ผิด 4"""
+    emb_keys = list(dict.fromkeys(k for k, a in zip(keys, key_aug) if a == 0))
+    row = {k: i for i, k in enumerate(emb_keys)}
+    src = {}
+    p = DATA / "augmented.jsonl"
+    if p.exists():
+        for line in p.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                r = json.loads(line)
+                src[" ".join(r["text"].split())] = " ".join(r["source_text"].split())
+    key_rows = [row.get(k, -1) if a == 0 else row.get(src.get(k, ""), -1) if a == 1 else -1
+                for k, a in zip(keys, key_aug)]
+    return emb_keys, key_rows
+
+
+def build_embeddings(keys, prov, batch=32, old_keys=None, key_aug=None):
     os.environ["EMBED_PROVIDER"] = prov
     mid = embedder.model_id(prov)
     safe = re.sub(r"[^a-zA-Z0-9]+", "_", mid)
     old = _old_vectors(safe, old_keys)
-    todo = [k for k in dict.fromkeys(keys) if k not in old]
-    print(f"  ใช้เวกเตอร์เดิมซ้ำ {len(keys) - len(todo)} ประโยค, ต้องคำนวณใหม่ {len(todo)}", flush=True)
+    emb_keys, key_rows = (originals_map(keys, key_aug) if key_aug is not None
+                          else (list(keys), None))
+    todo = [k for k in dict.fromkeys(emb_keys) if k not in old]
+    print(f"  ใช้เวกเตอร์เดิมซ้ำ {len(emb_keys) - len(todo)} ประโยค, ต้องคำนวณใหม่ {len(todo)}"
+          + (f" (เฉพาะต้นฉบับ {len(emb_keys)}/{len(keys)})" if key_rows else ""), flush=True)
     got = {}
     t0 = time.time()
-    for i in range(0, len(todo), batch):
-        got.update(zip(todo[i:i + batch], embedder.embed(todo[i:i + batch], prov, timeout=300, task="document")))
-        if (i // batch) % 20 == 0:
+    # g9: บันทึกความคืบหน้าทุก batch (โควตา Gemini ฟรีจำกัดต่อนาที/ต่อวัน หยุดกลางทางแล้วรันต่อได้ ไม่ต้องเริ่มใหม่)
+    ckpt = DATA / f".emb_{safe}.partial.json"
+    if ckpt.exists():
+        part = json.loads(ckpt.read_text(encoding="utf-8"))
+        got = {k: v for k, v in part.items() if k in set(todo)}
+        print(f"  ทำต่อจากที่ค้างไว้ {len(got)} ประโยค", flush=True)
+    rest = [k for k in todo if k not in got]
+    rate = float(os.environ.get("EMBED_ITEMS_PER_MIN", "0") or 0)  # g9: จำกัดจำนวนประโยคต่อนาที (0 = ไม่จำกัด)
+    if prov == "gemini":
+        batch = 50
+        rate = rate or 150
+    for n, i in enumerate(range(0, len(rest), batch)):
+        tb = time.time()
+        chunk = rest[i:i + batch]
+        for attempt in range(40):
+            try:
+                got.update(zip(chunk, embedder.embed(chunk, prov, timeout=120, task="document")))
+                break
+            except Exception as err:  # noqa: BLE001
+                if attempt == 39:
+                    raise
+                print(f"  ลองใหม่ใน 65 วินาที ({err}) ได้แล้ว {len(got)}/{len(todo)}", flush=True)
+                embedder._bad_keys.clear() if hasattr(embedder, "_bad_keys") else None
+                time.sleep(65)
+        ckpt.write_text(json.dumps({k: [round(x, 6) for x in got[k]] for k in got}), encoding="utf-8")
+        if n % 10 == 0:
             print(f"  เวกเตอร์ {len(got)}/{len(todo)} ({time.time() - t0:.0f} วินาที)", flush=True)
-    vecs = [got[k] if k in got else old[k] for k in keys]
+        if rate:
+            time.sleep(max(0.0, len(chunk) * 60 / rate - (time.time() - tb)))
+    vecs = [got[k] if k in got else old[k] for k in emb_keys]
     dim = len(vecs[0])
     scales, q = array.array("f"), array.array("b")
     for v in vecs:
@@ -125,8 +171,10 @@ def build_embeddings(keys, prov, batch=32, old_keys=None):
         q.extend(max(-127, min(127, round(x / s))) for x in v)
     (DATA / f"emb_{safe}.i8").write_bytes(q.tobytes())
     meta = {"model_id": mid, "dim": dim, "n": len(vecs), "dtype": "int8", "scales": [round(s, 8) for s in scales],
-            "keys_sha": _keys_sha(keys), "keys": keys}  # v43 เก็บประโยคไว้ด้วย รอบหน้าคำนวณเฉพาะประโยคที่เพิ่ม/แก้
+            "keys_sha": _keys_sha(keys), "keys": emb_keys,  # v43 เก็บประโยคไว้ด้วย รอบหน้าคำนวณเฉพาะประโยคที่เพิ่ม/แก้
+            "vec_sha": _keys_sha(emb_keys), **({"key_rows": key_rows} if key_rows else {})}
     (DATA / f"emb_{safe}.json").write_text(json.dumps(meta), encoding="utf-8")
+    ckpt.unlink(missing_ok=True)
     print(f"เวกเตอร์ {mid}: {len(vecs)} x {dim} มิติ -> emb_{safe}.i8 ({(DATA / f'emb_{safe}.i8').stat().st_size / 1e6:.1f} MB)")
 
 
@@ -139,6 +187,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--embed", choices=["none", "ollama", "gemini"], default="none")
     ap.add_argument("--no-augmented", action="store_true")
+    ap.add_argument("--originals-only", action="store_true",
+                    help="g9 เวกเตอร์เฉพาะประโยคต้นฉบับ (ค่าเริ่มต้นของ --embed gemini เพราะโควตาฟรีจำกัด)")
+    ap.add_argument("--all-keys", action="store_true", help="g9 บังคับทำเวกเตอร์ทุกประโยค")
     ap.add_argument("--old-keys", help="ไฟล์ JSON รายการประโยคของเวกเตอร์รุ่นเก่า (ที่ยังไม่ได้เก็บประโยคไว้ในไฟล์)")
     a = ap.parse_args()
     load_env(str(ROOT / ".env"))
@@ -153,7 +204,8 @@ def main():
           f"n-gram {len(idf)}, ขนาด {path.stat().st_size / 1e6:.2f} MB, ใช้เวลา {time.time() - t0:.1f} วินาที")
     if a.embed != "none":
         old_keys = json.loads(Path(a.old_keys).read_text(encoding="utf-8")) if a.old_keys else None
-        build_embeddings(keys, a.embed, old_keys=old_keys)
+        orig = a.originals_only or (a.embed == "gemini" and not a.all_keys)
+        build_embeddings(keys, a.embed, old_keys=old_keys, key_aug=key_aug if orig else None)
 
 
 if __name__ == "__main__":

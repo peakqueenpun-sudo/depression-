@@ -32,6 +32,7 @@ ADVICE_BONUS = 0.05
 ROUTE_BLOCK = 0.55     # คล้ายตัวอย่างวิกฤตเกินนี้ -> ไม่คืนเอกสาร (ให้ระบบกฎตอบเหมือนเดิม)
 EMB_WEIGHT = 0.65      # คะแนนรวมชั้นที่ 2 = (1-w) * tfidf + w * เวกเตอร์ที่ปรับสเกลแล้ว
 EMB_FLOOR = 0.35       # cosine ของ bge-m3 ระหว่างประโยคไม่เกี่ยวกันมักอยู่ราว 0.3-0.4 -> ปรับเป็น 0-1 ก่อนรวม
+EMB_SCALE = {"ollama": (EMB_FLOOR, 1.0), "gemini": (EMB_FLOOR, 1.0)}  # g9: (floor, ceil) ต่อโมเดล ปรับหลังวัดผล
 EMBED_TIMEOUT = 2.0
 KW_WEIGHT = 0.80       # ประโยคสั้นมาก (คำสำคัญของระบบกฎ เช่น "นอนไม่หลับ" หรือประโยคขยายสั้นๆ เช่น "แย่มาก") ตรงบางส่วนได้ง่าย จึงลดน้ำหนัก
 SHORT_KEY = 8          # ประโยคขยายที่ยาวไม่เกินเท่านี้ (ไม่นับเว้นวรรค) ถือว่าสั้นมาก
@@ -126,21 +127,104 @@ def _rerank(text: str, cand: list[int]) -> dict | None:
     if not tab:
         return None
     meta, q8 = tab
-    try:
-        qv = embedder.embed([text], prov, timeout=EMBED_TIMEOUT)[0]
-    except Exception as err:  # noqa: BLE001  เน็ตช้า/Ollama ปิด -> ใช้ชั้นที่ 1
-        print(f"ค้นด้วยเวกเตอร์ไม่สำเร็จ ใช้ TF-IDF อย่างเดียว: {type(err).__name__}: {err}")
+    qv = query_vec(text, prov)
+    if qv is None:
         return None
     if len(qv) != meta["dim"]:
         return None
     dim, scales = meta["dim"], meta["scales"]
+    floor, ceil = emb_scale(prov)
+    rows = meta.get("key_rows")  # g9: ไฟล์แบบ "เฉพาะต้นฉบับ" ประโยค k ใช้เวกเตอร์แถว rows[k] (-1 = ใช้ต้นฉบับของเอกสารเดียวกัน)
+    memo: dict = {}
+
+    def sim(r: int) -> float:
+        if r not in memo:
+            base = r * dim
+            cos = sum(a * b for a, b in zip(qv, q8[base:base + dim])) * scales[r]
+            memo[r] = min(1.0, max(0.0, (cos - floor) / (ceil - floor)))
+        return memo[r]
+
     out = {}
     for k in cand:
-        base = k * dim
-        dot = sum(a * b for a, b in zip(qv, q8[base:base + dim]))
-        cos = dot * scales[k]
-        out[k] = max(0.0, (cos - EMB_FLOOR) / (1 - EMB_FLOOR))
+        if rows is None:
+            out[k] = sim(k)
+        elif rows[k] >= 0:
+            out[k] = sim(rows[k])
+        else:
+            out[k] = max((sim(r) for r in _doc_rows(mid, meta).get(k, ())), default=0.0)
     return out
+
+
+_doc_rows_cache: dict = {}
+
+
+def _doc_rows(mid: str, meta: dict) -> dict:
+    """g9: ประโยคที่ไม่มีเวกเตอร์ของตัวเอง (คำสำคัญ) -> แถวเวกเตอร์ของประโยคต้นฉบับในเอกสารเดียวกัน"""
+    if mid not in _doc_rows_cache:
+        idx = index()
+        rows = meta["key_rows"]
+        by_doc: dict = {}
+        for k, r in enumerate(rows):
+            if r >= 0 and idx.key_aug[k] == 0:
+                for d in idx.key_docs[k]:
+                    by_doc.setdefault(d, set()).add(r)
+        _doc_rows_cache[mid] = {k: sorted({r for d in idx.key_docs[k] for r in by_doc.get(d, ())})
+                                for k, r in enumerate(rows) if r < 0}
+    return _doc_rows_cache[mid]
+
+
+_qcache: "dict[tuple, list | None]" = {}   # g9: ข้อความเดียวกันค้นหลายจุดต่อ 1 ข้อความ (counsel, retrieve, topic_pool) -> เรียก API ครั้งเดียว
+_qpending: "dict[tuple, threading.Event]" = {}
+QCACHE_MAX = 256
+
+
+def query_vec(text: str, prov: str | None = None):
+    """เวกเตอร์ของข้อความค้น (จำไว้ + รอผลจาก prefetch ถ้ากำลังเรียกอยู่) คืน None ถ้าเรียกไม่สำเร็จ"""
+    prov = prov or embedder.provider()
+    key = (embedder.model_id(prov), text)
+    with _lock:
+        if key in _qcache:
+            return _qcache[key]
+        ev = _qpending.get(key)
+        owner = ev is None
+        if owner:
+            ev = _qpending[key] = threading.Event()
+    if not owner:
+        ev.wait(EMBED_TIMEOUT + 0.5)
+        return _qcache.get(key)
+    qv = None
+    try:
+        qv = embedder.embed([text], prov, timeout=EMBED_TIMEOUT)[0]
+    except Exception as err:  # noqa: BLE001  เน็ตช้า/Ollama ปิด/โควตาหมด -> ใช้ชั้นที่ 1
+        print(f"ค้นด้วยเวกเตอร์ไม่สำเร็จ ใช้ TF-IDF อย่างเดียว: {type(err).__name__}: {err}")
+    with _lock:
+        if len(_qcache) >= QCACHE_MAX:
+            _qcache.pop(next(iter(_qcache)))
+        _qcache[key] = qv
+        _qpending.pop(key, None)
+    ev.set()
+    return qv
+
+
+def prefetch(text: str) -> None:
+    """g9: เริ่มขอเวกเตอร์ใน thread ตั้งแต่ได้รับข้อความ ให้เวลาเรียก API ซ้อนกับงานอื่น (ไม่ต้องรอเพิ่ม ~1 วินาที)"""
+    prov = embedder.provider()
+    if prov == "none" or not text or not _emb_table(embedder.model_id(prov)):
+        return
+    threading.Thread(target=query_vec, args=(text, prov), daemon=True).start()
+
+
+def emb_scale(prov: str) -> tuple[float, float]:
+    """g9: ช่วง cosine ของแต่ละโมเดลไม่เท่ากัน ปรับเป็น 0-1 ให้คะแนนรวมอยู่สเกลเดียวกับ bge-m3
+    เกณฑ์ทุกตัว (MIN_SCORE_EMB, COUNSEL_EMB_*) จึงใช้ค่าเดิมได้  ตั้งเองได้ด้วย RAG_EMB_FLOOR / RAG_EMB_CEIL"""
+    import os
+    f, c = EMB_SCALE.get(prov, (EMB_FLOOR, 1.0))
+    try:
+        f = float(os.environ.get("RAG_EMB_FLOOR", f))
+        c = float(os.environ.get("RAG_EMB_CEIL", c))
+    except ValueError:
+        pass
+    return f, max(c, f + 0.05)
 
 
 def route_score(text: str) -> float:

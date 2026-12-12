@@ -5,3 +5,4 @@ __pycache__/
 tools/cache/
 ollama_gate_key.txt
 gemini_keys.txt
+backend/rag_data/.emb_*.partial.json

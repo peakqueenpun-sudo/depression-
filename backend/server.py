@@ -25,6 +25,7 @@ from .analytics import _safety_cards, build_assessment_output, build_chat_output
 from .crisis import assess, detect_sentiment, has_risk_signal
 from .dialogues import answered_yes_to_check
 from . import research_log
+from . import chat_limit
 from . import reminders
 from . import admin
 from . import account_delete, account_store, data_store, password_reset
@@ -555,7 +556,32 @@ def _age_group(conn, user_id) -> str:
     return "minor" if age < 18 else "adult"
 
 
+def _g9_debug(reply: dict, limited: str) -> str:
+    """g9 G9_DEBUG=1 (ใช้ทดสอบในเครื่องเท่านั้น): บรรทัดเล็กใต้คำตอบ บอกว่าค้น RAG ด้วยชั้นไหน ใช้เอกสารอะไร"""
+    from . import counsel, embedder, rag_v39
+    layer = counsel.last_info.get("layer") or rag_v39.last_info.get("layer") or "-"
+    name = {"tfidf+emb": "จับคำ+เวกเตอร์ " + embedder.model_id(), "tfidf": "จับคำอย่างเดียว"}.get(layer, layer)
+    refs = [r.get("id") if isinstance(r, dict) else str(r) for r in (reply.get("rag_refs") or [])][:3]
+    cid = reply.get("counsel_id")
+    parts = [f"RAG: {name}", f"ทาง: {reply.get('route', 'rule')}", f"โมเดล: {reply.get('model_name', '-')}"]
+    if cid:
+        parts.append(f"สถานการณ์: {cid} ({reply.get('counsel_score')})")
+    if refs:
+        parts.append("เอกสาร: " + ", ".join(map(str, refs)))
+    if limited != "ok":
+        parts.append(f"rate limit: {limited}")
+    return " · ".join(parts)
+
+
 def h_send_message(conn, user_id, params, body):
+    from . import ai as _ai
+    try:
+        return _send_message(conn, user_id, params, body)
+    finally:
+        _ai._rule_only.on = False  # g9 คืนค่าทุกครั้ง (thread ถูกใช้ซ้ำกับคำขอถัดไป)
+
+
+def _send_message(conn, user_id, params, body):
     conversation_id = params["id"]
     content = (body.get("content") or "").strip()
     if not content:
@@ -579,6 +605,15 @@ def h_send_message(conn, user_id, params, body):
                         second_opinion=lambda _t: "MODERATE")
         crisis["source"] = "check_answer"  # ไม่ใช่ Gemini แต่เป็นคำตอบของผู้ใช้เอง
         crisis["reasons"] = [r.replace("crisis_gemini", "crisis_check_answer") for r in crisis["reasons"]]
+    # g9 จำกัดความถี่ต่อผู้ใช้ (ข้อความวิกฤตไม่ถูกจำกัดเด็ดขาด): ถี่เกินเล็กน้อย -> ตอบด้วยระบบกฎ, รัวแบบสคริปต์ -> 429
+    limited = "ok"
+    if crisis["reply_kind"] is None:
+        limited = chat_limit.check(str(user_id))
+        if limited == "hard":
+            raise ApiError(429, "ส่งข้อความเร็วเกินไปนิดนึง พักสักครู่แล้วค่อยพิมพ์ต่อนะ ใจดียังรออยู่ตรงนี้")
+        if limited == "soft":
+            from . import ai as _ai
+            _ai._rule_only.on = True
     # v17 ด่าน Gemini ตรวจวิกฤต: เรียก "เฉพาะข้อความที่มีสัญญาณ" และ "ทำพร้อมกัน" กับการเตรียมคำตอบ (ไม่ต้องรอกัน)
     gemini_check = None
     # g5 G5_MERGED_CRISIS=1: ไม่เรียกตัวตรวจแยกก่อน ใช้ risk จากคำเรียกตอบข้อความ (ถ้าไม่มี ค่อยเรียกตัวตรวจแยกหลังตอบ)
@@ -678,7 +713,7 @@ def h_send_message(conn, user_id, params, body):
             "age_band": _age_band(conn, user_id), "cards": [c["type"] + ":" + str(c.get("contact_number") or "") for c in output["user_response"]["action_cards"]],
             "model_name": reply.get("model_name"), "chatbot_build": CHATBOT_BUILD, "created_at": now_iso(),
             # v39 ตอบจากทางไหน (rule / rag_select / fallback) ใช้เอกสารไหนในคลัง และ LLM ใช้เวลาเท่าไร
-            "route": reply.get("route"), "rag_refs": reply.get("rag_refs"), "llm_ms": reply.get("llm_ms"),
+            "route": reply.get("route"), "rag_refs": reply.get("rag_refs"), "llm_ms": reply.get("llm_ms"), "rate_limited": limited != "ok",
         })
     t_end = time.perf_counter()
     # v17 จับเวลาแต่ละขั้น ถ้ารู้สึกว่าช้า ดูบรรทัดนี้ใน terminal ว่าช้าที่ขั้นไหน
@@ -696,6 +731,7 @@ def h_send_message(conn, user_id, params, body):
         "analytics": output["analytics"],
         "user_response": output["user_response"],
         "topic_title": _topic_title(a["detected_topic"]),  # v38 ใช้สรุปเรื่องที่คุยในหน้าผลครั้งแรก
+        **({"debug": _g9_debug(reply, limited)} if os.environ.get("G9_DEBUG") == "1" else {}),
     }
 
 

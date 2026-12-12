@@ -83,6 +83,8 @@ def ai_mode() -> str:
 def llm_provider() -> str:
     """v39 LLM ที่ใช้กับแชท: gemini | ollama | none
     ไม่ได้ตั้ง LLM_PROVIDER -> ทำแบบเดิม (มี GEMINI_API_KEY = gemini, ไม่มี = none)"""
+    if getattr(_rule_only, "on", False):
+        return "none"  # g9 ผู้ใช้ส่งถี่เกิน (chat_limit soft) -> คำขอนี้ตอบด้วยระบบกฎ ไม่เปลืองโควตา LLM
     p = os.environ.get("LLM_PROVIDER", "").strip().lower()
     if p == "claude":
         return "claude" if _use_claude() else "none"
@@ -349,6 +351,7 @@ def _analyze_fallback(total_score, severity_level, self_harm_risk_flag) -> dict:
 # ---------------------------------------------------------------------
 # บันทึกว่า "รอบนี้ด่านตรวจความปลอดภัยต้องทิ้งคำตอบของ Gemini" ไหม (แยกตาม thread เพราะเซิร์ฟเวอร์รับหลายคำขอพร้อมกันได้)
 _guard = threading.local()
+_rule_only = threading.local()  # g9 ตั้งโดย server เมื่อผู้ใช้ส่งถี่เกิน (chat_limit)
 # เหตุผลจาก check_generated_reply ที่นับว่าเป็นเรื่อง "ความปลอดภัย" (ไม่ใช่แค่รูปแบบ/ความยาว)
 _SAFETY_REASONS = ("มีคำต้องห้าม", "มีเบอร์ที่ไม่ได้อนุญาต", "ทำเบอร์สายด่วนในร่างหาย")
 
@@ -397,6 +400,9 @@ def reply_to_chat(history: list[dict], sentiment: str, safety: dict | None = Non
     used_replies = {m["content"] for m in history if m["sender"] == "ai"}
     prov = llm_provider()
     v39 = rag_engine.rag_mode() == "v39"
+    if v39 and sentiment != "crisis" and history and history[-1].get("sender") == "user":
+        from . import rag_v39
+        rag_v39.prefetch(history[-1].get("content", ""))  # g9: เริ่มขอเวกเตอร์ Gemini ล่วงหน้า (ไม่มีผลถ้า EMBED_PROVIDER=none)
     # ด่านที่ 3 ของการจับหัวข้อ: ส่งตัวช่วยของ Gemini ไปให้ chatbot ใช้ "เฉพาะตอนที่ keyword + NLP ไม่มั่นใจ"
     # v39: ใช้เฉพาะเส้นทางแบบ v38 (RAG_MODE=v38) ส่วน v39 ให้ RAG + LLM ช่วยเฉพาะตอนระบบกฎไม่มั่นใจแทน
     classifier = classify_topic_with_gemini if prov in ("gemini", "claude", "openrouter") and not v39 and sentiment != "crisis" else None
