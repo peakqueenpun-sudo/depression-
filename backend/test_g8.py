@@ -5,6 +5,7 @@ import sys
 for k in ("G8_TRIM", "G5_COMPACT", "G5_MERGED_CRISIS", "G5_RISK_TEST"):
     os.environ.pop(k, None)
 os.environ["EMBED_PROVIDER"] = "none"
+os.environ["G92_FRIEND"] = "0"  # g9.2 ทดสอบการตัดตัวอย่างของ g8 ล้วนๆ (โหมดเพื่อนทดสอบใน test_friend)
 from backend import understand as U  # noqa: E402
 
 fails = 0

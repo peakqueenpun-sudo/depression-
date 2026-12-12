@@ -39,7 +39,7 @@ PROMPT_BUDGET = 850            # ความยาว (ตัวอักษร
 #     เดิม 1200 ตัวอักษร (~390 โทเคน) บทสนทนายาวๆ เกิน num_ctx -> คำตอบถูกตัดกลางคัน
 REPEAT_CHARS = 18              # ท่อนที่ซ้ำกับที่บอทเคยพูดยาวเกินนี้ = พูดซ้ำ ตัดทิ้ง
 EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF☀-➿️]")
-FOREIGN_RE = re.compile("[가-힯぀-ヿ一-鿿Ѐ-ӿ]")  # เกาหลี ญี่ปุ่น จีน รัสเซีย (gemma2 หลุดมาบ้าง)
+FOREIGN_RE = re.compile("[가-힯぀-ヿ一-鿿Ѐ-ӿ\u0590-\u06ff]")  # เกาหลี ญี่ปุ่น จีน รัสเซีย (gemma2 หลุดมาบ้าง) + g9.2 ฮีบรู/อาหรับ ("ท่าמกลาง" จาก Gemini)
 LISTISH_RE = re.compile(r"^\s*([-•*]|\d+[.)])\s")
 # ลดทอนความรู้สึกของผู้ใช้ (เช่น "เพื่อนโทษกันเป็นเรื่องปกติไหม" "แย่ใจขนาดนี้เหรอ") = ห้ามเด็ดขาดสำหรับแชทบอทสุขภาพใจ
 DISMISS_RE = re.compile(r"(ก็|มัน|นี่)เป็นเรื่องปกติ(ไหม|มั้ย|หรือเปล่า|นะ|แหละ)|(ขนาดนี้|ขนาดนั้น)(เลย)?(เหรอ|หรอ)|แค่นี้เอง|คิดมากไป|"
@@ -207,6 +207,12 @@ def _g8_parts(system: str) -> tuple[str, str, str] | None:
 
 
 def g8_system(prov: str, known: tuple | None, last: str) -> str:
+    """ระบบสำหรับข้อความนี้ + g9.2 โหมดเพื่อนต่อท้าย (ต่อหลังตัดตัวอย่าง ไม่งั้นติดไปกับตัวอย่าง 4 แล้วโดนตัด)"""
+    out = _g8_trim(prov, known, last)
+    return out.rstrip("\n") + FRIEND_TONE if friend_on(prov) else out
+
+
+def _g8_trim(prov: str, known: tuple | None, last: str) -> str:
     """ระบบสำหรับข้อความนี้ (G8_TRIM=0 = ส่งเต็มแบบ g7) ใช้กับ Gemini เท่านั้น Ollama ได้ระบบเต็มเหมือนเดิม"""
     full = system_for(prov)
     if prov != "gemini" or os.environ.get("G8_TRIM", "1") == "0":
@@ -1972,6 +1978,150 @@ def g3_keep_question(parts: list[str], history: list[dict], want: str) -> list[s
     return parts + [OPEN_Q]
 
 
+# g9.2 โหมดเพื่อน (Gemini เท่านั้น, G92_FRIEND=0 = แบบ g9.1)
+#   เดิม: ถามต่อแทบทุกข้อความ (ถ้า Gemini ไม่ถาม g3_keep_question ยังต่อคำถามให้) ผู้ใช้รู้สึกถูกเร่งให้เล่า
+#   ใหม่: น้ำเสียงเพื่อน (ผม/ครับ) ให้กำลังใจทุกรอบ ถามบ้างไม่ถามบ้าง และให้คำแนะนำเมื่อขอหรือคุยกันมาสักพักแล้ว
+FRIEND_TONE = (
+    "\nโหมดเพื่อน (ใช้แทนกฎเรื่องการถามด้านบน ถ้าขัดกันให้ยึดข้อนี้):\n"
+    "- คุยเหมือนเพื่อนที่อบอุ่นและเป็นกันเอง ยังใช้ 'ผม' และลงท้าย 'ครับ' ใช้ภาษาพูดง่ายๆ เช่น 'โห' 'เข้าใจเลยครับ' 'ไม่แปลกเลยนะครับ' "
+    "(ไม่ต้องใช้คำเดิมทุกครั้ง) ไม่ใช้ภาษาทางการหรือภาษานักบำบัด\n"
+    "- ให้กำลังใจทุกรอบแบบจริงใจและเจาะจงกับเรื่องที่เขาเล่า เช่น ชมที่ยังพยายาม ชมที่กล้าเล่า บอกว่าความรู้สึกนี้สมเหตุสมผล "
+    "หรือบอกว่าเขาไม่ได้เจอเรื่องนี้คนเดียว ห้ามปลอบลอยๆ ให้กำลังใจไม่ได้แปลว่าต้องชมว่าเก่งทุกรอบ ห้ามใช้คำชมเดิมซ้ำ กล่องแรกต้องพูดถึงเรื่องที่เขาเพิ่งเล่าเสมอ\n"
+    "- ไม่เร่งให้เล่า ให้เขาค่อยๆ เล่าทีละนิดตามสบาย ห้ามขอให้เล่าทั้งหมด ห้ามถามหลายเรื่องพร้อมกัน "
+    "ถ้าถาม ถามเรื่องเล็กๆ 1 ข้อที่ตอบง่าย\n"
+    "- ระบายอยู่ยังไม่ต้องแนะนำ ถ้าคุยกันมาหลายรอบแล้วค่อยถามความสมัครใจก่อน เช่น 'อยากลองวิธีเล็กๆ ดูไหมครับ'\n"
+    "- ถ้าคำสั่งบอกว่า 'รอบนี้ไม่ต้องถาม' ทุกกล่องต้องไม่มีคำถาม ให้รับฟัง ให้กำลังใจ แล้วปิดแบบเปิดทางให้เล่าต่อเมื่อพร้อม\n"
+)
+FRIEND_SHORT_RE = re.compile(r"^(อืม+|อือ+|ครับ|ค่ะ|คะ|ใช่|ไม่รู้|ไม่รู้สิ|ไม่รู้เหมือนกัน|ก็นะ|เฉยๆ|โอเค|ok|ไม่|ไม่มี|ไม่แน่ใจ|ก็แค่นั้น|\.+)\s?(อะ|อ่ะ|ครับ|ค่ะ|นะ|แหละ)?$", re.I)
+FRIEND_Q_WORD_RE = re.compile(r"\?|อะไร|ไหน|ยังไง|อย่างไร|บ้าง|ไหม|มั้ย|หรือเปล่า|เหรอ|หรือยัง|รึเปล่า|เมื่อไหร่|เมื่อไร|ใคร|กี่|ป่ะ|ทำไม")
+FRIEND_NOT_Q_RE = re.compile(r"^(ไม่ต้อง|ไม่ว่า|อย่า)|ได้เสมอ|ตามสบาย")
+
+
+def friend_is_question(p: str) -> bool:
+    """กล่องนี้จบด้วยคำถามไหม: ดูท่อนสุดท้าย (หลังช่องว่างสุดท้าย) เช่น "ช่วงนี้วิชาไหนกินแรงที่สุดครับ"
+    ไม่นับ "ไม่ต้องรีบเล่าอะไร..." / "อยากเล่าตอนไหน ผมอยู่ตรงนี้" (ท่อนท้ายไม่ใช่คำถาม)"""
+    seg = p.strip().split(" ")[-1] if p.strip() else ""
+    return bool(seg) and bool(FRIEND_Q_WORD_RE.search(seg)) and not FRIEND_NOT_Q_RE.search(seg)
+FRIEND_DOOR = ["ค่อยๆ เล่าได้ตามสบายเลยนะครับ ผมฟังอยู่ตรงนี้",
+               "ไม่ต้องรีบนะครับ อยากเล่าต่อตอนไหน ผมอยู่ตรงนี้เสมอ",
+               "เล่าเท่าที่สบายใจก็พอครับ ผมไม่ไปไหน",
+               "พักหายใจก่อนก็ได้นะครับ พร้อมเมื่อไหร่ค่อยเล่าต่อ"]
+
+
+def friend_on(prov: str) -> bool:
+    return prov == "gemini" and os.environ.get("G92_FRIEND", "1") != "0"
+
+
+def _last_ai_turn(history: list[dict]) -> list[str]:
+    """กล่องคำตอบของบอทรอบล่าสุด (เก็บแยกข้อความละกล่อง) ก่อนข้อความล่าสุดของผู้ใช้"""
+    i = len(history) - 1
+    while i >= 0 and history[i]["sender"] == "user":
+        i -= 1
+    out = []
+    while i >= 0 and history[i]["sender"] == "ai":
+        out.insert(0, history[i]["content"])
+        i -= 1
+    return out
+
+
+def _ai_turns(history: list[dict]) -> list[list[str]]:
+    turns, cur = [], []
+    for m in history:
+        if m["sender"] == "ai":
+            cur.append(m["content"])
+        elif cur:
+            turns.append(cur)
+            cur = []
+    if cur:
+        turns.append(cur)
+    return turns
+
+
+def friend_ask(history: list[dict], last: str, draft: dict) -> bool:
+    """รอบนี้ถามได้ไหม: ถามบ้างไม่ถามบ้าง
+    ไม่ถาม = บอทเพิ่งถามไปรอบที่แล้ว และผู้ใช้ตอบมาเป็นเรื่องเป็นราว (ไม่ใช่ 'อืม' 'ไม่รู้') และไม่ได้ขอวิธี
+    ผู้ใช้ตอบสั้นมาก / ยังไม่เคยถาม / ขอวิธี -> ถามได้ 1 ข้อเล็กๆ"""
+    if wants_advice(last, draft):
+        return True
+    text = last.strip()
+    if FRIEND_SHORT_RE.match(text) or len(text.replace(" ", "")) < 10:
+        return True
+    prev = _last_ai_turn(history)
+    return not any(friend_is_question(p) for p in prev)
+
+
+FRIEND_PRAISE = ("เก่งมาก", "เก่งจัง", "ขอบคุณที่กล้าเล่า", "ขอบคุณนะที่กล้าเล่า", "สู้มาได้", "ประคับประคอง", "อดทน",
+                 "ไม่ได้อยู่คนเดียว", "พร้อมรับฟังเสมอ", "ผมอยู่ตรงนี้")
+
+
+def friend_hint(history: list[dict], last: str, draft: dict) -> str:
+    return _friend_step(history, last, draft) + _friend_no_repeat(history)
+
+
+def _friend_no_repeat(history: list[dict]) -> str:
+    """คำชม/ประโยคปลอบที่บอทใช้ไปแล้ว -> ห้ามใช้ซ้ำ (วัดจริง: 'เก่งมากเลยนะครับที่...' เกือบทุกรอบ)"""
+    said = " ".join(m["content"] for m in history if m["sender"] == "ai")
+    used = [w for w in FRIEND_PRAISE if w in said]
+    if not used:
+        return ""
+    return " คำที่บอทใช้ไปแล้ว ห้ามใช้ซ้ำ ให้กำลังใจด้วยคำอื่นที่ตรงกับเรื่องล่าสุด: " + " / ".join(f"'{w}'" for w in used)
+
+
+def _friend_step(history: list[dict], last: str, draft: dict) -> str:
+    users = history_users(history)
+    if friend_ask(history, last, draft):
+        hint = ("รอบนี้: ให้กำลังใจก่อน แล้วถามได้ 1 ข้อเล็กๆ ที่ตอบง่าย (ไม่ต้องให้เล่าทั้งหมด) "
+                "หรือจะไม่ถามก็ได้ถ้ารับฟังอย่างเดียวเหมาะกว่า")
+        advised = any(ADVICE_GIVEN_RE.search(p) and re.search(r"ลอง|อยากลอง", p) for t in _ai_turns(history) for p in t)
+        if len(users) >= 4 and not advised and not wants_advice(last, draft):
+            hint += " คุยกันมาหลายรอบแล้ว ถ้าเหมาะ ถามความสมัครใจว่าอยากลองวิธีเล็กๆ ไหม (ยังไม่ต้องบอกวิธี)"
+        return hint
+    return ("รอบนี้ไม่ต้องถาม: ผู้ใช้เพิ่งตอบคำถามของบอท ให้รับรู้สิ่งที่เขาเล่า ให้กำลังใจแบบเจาะจง "
+            "แล้วปิดแบบเปิดทางให้เล่าต่อเมื่อพร้อม ห้ามมีคำถามทุกกล่อง")
+
+
+FRIEND_PRAISE_RE = re.compile(r"เก่งมาก|เก่งจัง|ใจสู้|สู้มาได้|อดทนผ่าน|ประคับประคอง")
+FRIEND_END_RE = re.compile(r"(ครับ|นะ|ค่ะ|เลย|จริงๆ|แน่นอน)\s*[.!]?$")
+
+
+def friend_no_repeat_praise(parts: list[str], history: list[dict]) -> list[str]:
+    """Gemini ไม่ฟังคำสั่ง 'ห้ามชมซ้ำ' (วัดจริง: 'เก่งมาก' 4 ใน 5 รอบ) -> บอทเคยชมแบบนี้แล้ว ตัดท่อนคำชมซ้ำออก
+    ตัดเป็นท่อน (คั่นด้วยช่องว่าง) เฉพาะเมื่อกล่องยังเหลือเนื้อหา และคำตอบยังเหลืออย่างน้อย 1 กล่อง"""
+    said = " ".join(m["content"] for m in history if m["sender"] == "ai")
+    if not FRIEND_PRAISE_RE.search(said):
+        return parts
+    out = []
+    for p in parts:
+        segs = p.split(" ")
+        keep = [g for g in segs if not FRIEND_PRAISE_RE.search(g)]
+        if len(keep) == len(segs):
+            out.append(p)
+            continue
+        rest = " ".join(keep).strip()
+        if not rest:
+            continue  # กล่องที่เป็นคำชมล้วน
+        if len(rest.replace(" ", "")) >= 15 and FRIEND_END_RE.search(rest):
+            out.append(rest)
+        else:
+            out.append(p)  # ตัดแล้วเหลือประโยคค้าง ("ไม่รู้จะหันไปทางไหนดีแบบนี้") -> ใช้ของเดิม
+    return out or parts
+
+
+def friend_no_question(parts: list[str], history: list[dict]) -> list[str]:
+    """รอบที่ไม่ต้องถาม แต่ LLM ยังถาม -> ตัดกล่องที่จบด้วยคำถาม (ถ้ายังเหลือเนื้อหา) แล้วปิดด้วยประโยคเปิดทาง"""
+    keep = list(parts)
+    while keep and friend_is_question(keep[-1]):
+        keep.pop()  # ตัดเฉพาะคำถามท้าย (กล่องต้นๆ มักเป็นการทวนเรื่องที่เขาเล่า ตัดแล้วคำตอบโหว่ง)
+    if not keep or len(" ".join(keep)) < 25:
+        return parts  # ตัดแล้วเหลือน้อยเกินไป ใช้ของเดิม (ถามข้อเดียวยังดีกว่าคำตอบโหว่ง)
+    if len(keep) < len(parts) and len(keep) < 3:
+        said = " ".join(m["content"] for m in history if m["sender"] == "ai")
+        door = next((d for d in FRIEND_DOOR if d not in said), None)
+        if door:
+            keep.append(door)
+    return keep
+
+
 G5_STRAY_LATIN_RE = re.compile(r"(?<=[฀-๿])[A-Za-z](?=[฀-๿])")  # g5 "หนักหนaา" (Gemini หลุดตัวอังกฤษกลางคำไทย)
 
 
@@ -2318,7 +2468,10 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
                 "issues": known[0], "main_issue": known[1], "want": "ask", "dropped": [], "issues_from_memory": True,
                 "split_added": [], "intent": "summary", "topic": draft.get("topic"),
                 "model_name": f"v120-issues+{prov}", "model_version": "summary-from-memory"}
-    prompt = build_prompt(history, draft, refs, known)
+    friend = friend_on(prov)
+    friend_q = friend_ask(history, last, draft) if friend else True
+    fhint = ("\n\n" + friend_hint(history, last, draft)) if friend else ""
+    prompt = build_prompt(history, draft, refs, known) + fhint
     got, why, tries, spare = None, "", 0, None
     retry_why = []
     retry_under = float(os.environ.get("V47_RETRY_UNDER", "8"))  # ครั้งแรกใช้เวลาน้อยกว่านี้ (วินาที) ถึงจะลองใหม่ 1 ครั้ง
@@ -2352,7 +2505,7 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
             break
         print(f"v48 ครั้งที่ {tries} ไม่ผ่าน ({why}) ลองใหม่")
         retry_why.append(why)
-        prompt = build_prompt(history, draft, refs, known) + f"\n\n(คำตอบก่อนหน้าใช้ไม่ได้เพราะ {why} เขียนใหม่ให้ตรงกฎ และไม่พูดซ้ำกับที่บอทเคยพูด)"
+        prompt = build_prompt(history, draft, refs, known) + fhint + f"\n\n(คำตอบก่อนหน้าใช้ไม่ได้เพราะ {why} เขียนใหม่ให้ตรงกฎ และไม่พูดซ้ำกับที่บอทเคยพูด)"
     ms = round((time.perf_counter() - t0) * 1000, 1)
     meta["llm_tries"] = tries
     meta["llm_retry_why"] = retry_why
@@ -2422,7 +2575,12 @@ def reply(history: list[dict], draft: dict, sentiment: str, meta: dict, result: 
     parts = g2_anchor(parts, last, got["want"])  # g2
     parts = g2_no_where_q(parts, history)  # g2
     parts = g1_polish(parts)  # g1
-    parts = g3_keep_question(parts, history, got["want"])  # g3
+    if friend:
+        parts = friend_no_repeat_praise(parts, history)  # g9.2
+    if friend_q:
+        parts = g3_keep_question(parts, history, got["want"])  # g3
+    else:
+        parts = friend_no_question(parts, history)  # g9.2 รอบนี้ไม่ต้องถาม
     remember(history, got["issues"], got["main"])
     import contextlib
     import io
