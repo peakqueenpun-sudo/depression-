@@ -80,7 +80,7 @@ function renderMain() {
   const s = A.data.summary;
   const tabs = [["overview", "ภาพรวม"], ["messages", `ข้อความ (${A.data.research_chat.length})`], ["conversations", "บทสนทนา"],
                 ["assessments", `แบบประเมิน (${A.data.research_assessment.length})`], ["ratings", `ความพึงพอใจ (${A.data.research_rating.length})`],
-                ["journal", `บันทึกความรู้สึก (${A.data.research_journal.length})`], ["password", "🔑 รีเซ็ตรหัสผ่าน"]];
+                ["journal", `บันทึกความรู้สึก (${A.data.research_journal.length})`], ["password", "🔑 รีเซ็ตรหัสผ่าน"], ["keys", "เช็ก key Gemini"]];
   root.innerHTML = `
     <div class="admin-shell">
       <div class="admin-top">
@@ -104,7 +104,28 @@ function renderMain() {
 }
 function renderTab() {
   const el = root.querySelector("#tab");
-  ({ overview: tabOverview, messages: tabMessages, conversations: tabConversations, assessments: tabAssessments, ratings: tabRatings, journal: tabJournal, password: tabPassword })[A.tab](el);
+  ({ overview: tabOverview, messages: tabMessages, conversations: tabConversations, assessments: tabAssessments, ratings: tabRatings, journal: tabJournal, password: tabPassword, keys: tabKeys })[A.tab](el);
+}
+
+// ---------------------------------------------------------------- g9.3 เช็กทุก key Gemini (ส่งข้อความสั้นๆ key ละ 1 ครั้ง ไม่แสดงตัว key)
+function tabKeys(el) {
+  const label = { ok: "✅ ใช้ได้", quota: "⏳ key ใช้ได้ แต่โควตาหมด", bad_key: "❌ key ผิดหรือถูกปิด", model: "❌ ใช้โมเดลนี้ไม่ได้", server: "⚠️ Google ขัดข้องชั่วคราว", other: "⚠️ เช็กไม่สำเร็จ" };
+  el.innerHTML = `
+    <div class="card">
+      <p>ลองเรียก Gemini ด้วยข้อความสั้นมาก key ละ 1 ครั้ง (ใช้โควตา key ละ 1 ครั้ง)</p>
+      <button class="btn" id="kc" type="button">เช็กทุก key</button>
+      <div id="kc-out" style="margin-top:1rem"></div>
+    </div>`;
+  el.querySelector("#kc").addEventListener("click", async (e) => {
+    const out = el.querySelector("#kc-out");
+    e.target.disabled = true; out.textContent = "กำลังเช็ก...";
+    try {
+      const d = await api("POST", "/gemini-keys", {});
+      out.innerHTML = d.keys.length ? `<div class="table-wrap"><table><tr><th>key</th><th>ผล</th><th>โมเดล</th><th>เวลา</th></tr>${d.keys.map((k) =>
+        `<tr><td>key ${k.key}</td><td>${esc(label[k.result] || k.result)}${k.code ? ` (${esc(String(k.code))})` : ""}</td><td>${esc(k.model)}</td><td>${(k.ms / 1000).toFixed(1)} วิ</td></tr>`).join("")}</table></div>`
+        : "ยังไม่ได้ตั้ง key ใน Render";
+    } catch (err) { out.textContent = err.message; } finally { e.target.disabled = false; }
+  });
 }
 
 // ---------------------------------------------------------------- v37 รีเซ็ตรหัสผ่านให้ผู้ใช้

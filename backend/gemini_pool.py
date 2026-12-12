@@ -299,6 +299,33 @@ def status() -> dict:
     return out
 
 
+def check_keys(timeout: float = 15.0) -> list[dict]:
+    """g9.3 ผู้ดูแลกดเช็กทุกคีย์: ส่งข้อความสั้นมาก 1 ครั้งต่อคีย์ (โมเดลแรก) บอกแค่ "คีย์ 1, 2, ..." ไม่คืนตัวคีย์
+    ผลลัพธ์ ok / quota (คีย์ใช้ได้แต่โควตาหมด) / bad_key / model / server / other"""
+    out = []
+    m = models()[0] if models() else model()
+    for i, k in enumerate(keys()):
+        t0 = time.time()
+        r = {"key": i + 1, "model": m}
+        payload = {"contents": [{"role": "user", "parts": [{"text": "ping"}]}], "generationConfig": {"maxOutputTokens": 4}}
+        try:
+            _post(URL.format(model=m), k, payload, timeout)
+            r["result"] = "ok"
+            with _lock:  # คีย์ใช้ได้แล้ว -> ยกเลิกการพักเพราะคีย์เสีย
+                for km in [km for km, c in _cool.items() if km[0] == i and c.get("why") == "key"]:
+                    _cool.pop(km, None)
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "replace")[:2000]
+            kind, _d = _err_info(e.code, body)
+            r["code"] = e.code
+            r["result"] = {"day": "quota", "minute": "quota", "key": "bad_key"}.get(kind, kind)
+        except Exception as e:  # noqa: BLE001 หมดเวลา / ต่อเน็ตไม่ได้
+            r["result"], r["code"] = "other", type(e).__name__
+        r["ms"] = int((time.time() - t0) * 1000)
+        out.append(r)
+    return out
+
+
 def reset_state() -> None:
     """ใช้ในการทดสอบ"""
     _cool.clear()

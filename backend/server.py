@@ -1006,6 +1006,12 @@ def h_admin_label(conn, user_id, params, body):
     return _admin_call(admin.update_labels, params["id"], body)
 
 
+def h_admin_gemini_keys(conn, user_id, params, body):
+    """g9.3 เช็กทุกคีย์ Gemini (ผู้ดูแลเท่านั้น ไม่คืนตัวคีย์)"""
+    from . import gemini_pool
+    return {"keys": gemini_pool.check_keys(), "status": gemini_pool.status()}
+
+
 # =====================================================================
 # ตารางเส้นทาง — เรียงจากเฉพาะเจาะจงไปหาทั่วไป (path คงที่ต้องมาก่อน path ที่มีตัวแปร)
 # =====================================================================
@@ -1015,6 +1021,7 @@ ROUTES = [
     ("GET", r"^/api/admin/summary$", h_admin_summary, "admin", 200),
     ("GET", r"^/api/admin/rows/(?P<table>research_chat|research_assessment|research_rating|research_journal)$", h_admin_rows, "admin", 200),
     ("PATCH", r"^/api/admin/chat/(?P<id>\d+)$", h_admin_label, "admin", 200),
+    ("POST", r"^/api/admin/gemini-keys$", h_admin_gemini_keys, "admin", 200),
     ("POST", r"^/api/auth/register$", h_register, False, 201),
     ("POST", r"^/api/auth/login$", h_login, False, 200),
     ("POST", r"^/api/auth/forgot$", h_forgot, False, 200),
