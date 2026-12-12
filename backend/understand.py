@@ -880,45 +880,6 @@ def g5_retrieve(query: str, draft: dict, sentiment: str, advice: bool) -> list[d
     return refs
 
 
-# g10 คำตอบหลากหลายขึ้น: วัดบทสนทนาจริงกับ Gemini 79 รอบ -> 66% ใช้ "คง..." และ 70% ลงท้าย "เลยนะครับ"
-#     รอบติดกัน 17/35 ใช้แม่แบบ "คง...มากเลยนะครับ" ซ้ำ (ตัวอย่างใน prompt ก็ใช้แบบนี้ทั้งหมด)
-#     -> ดูคำตอบรอบก่อนของบอท ถ้าใช้แม่แบบไหนไปแล้ว บอกให้รอบนี้รับรู้ความรู้สึกแบบอื่น (ใส่ในส่วนคำใบ้ ไม่แตะระบบ = แคชเดิมใช้ได้)
-#     ผลวัด (คงประวัติเดิม 38 รอบ ตัดสินสลับตำแหน่ง 2 ครั้ง): แม่แบบลด 28->19 แต่ gemma4:12b ชอบ g9 มากกว่า (17-8, 14-10)
-#     ขณะที่ g9 เทียบ g9 รันซ้ำเองได้ 18-9 (ความสุ่มของ Gemini) -> พิสูจน์ไม่ได้ว่าดีขึ้น จึงปิดไว้ก่อน  G10_VARIETY=1 เปิด
-G10_FORMS = [
-    ("คง", re.compile(r"คง\S")),
-    ("เลยนะครับ", re.compile(r"เลยนะครับ\s*$")),
-    ("น่าดู", re.compile(r"น่าดู")),
-]
-
-
-def _last_bot_turn(history: list[dict]) -> list[str]:
-    """กล่องข้อความของบอทในรอบก่อนหน้า (ระหว่างข้อความผู้ใช้สองข้อความสุดท้าย)"""
-    out, seen_user = [], False
-    for m in reversed(history):
-        if m["sender"] == "user":
-            if seen_user or out:
-                break
-            seen_user = True
-            continue
-        if seen_user:
-            out.append(m["content"])
-    return out[::-1]
-
-
-def variety_hint(history: list[dict]) -> str | None:
-    if os.environ.get("G10_VARIETY", "0") != "1":
-        return None
-    prev = _last_bot_turn(history)
-    if not prev:
-        return None
-    used = [name for name, rx in G10_FORMS if any(rx.search(p) for p in prev[:-1] or prev)]
-    if not used:
-        return None
-    return ("รอบก่อนใช้ " + " ".join(f"'{u}'" for u in used) + " แล้ว กล่องแรกรอบนี้อย่าใช้ซ้ำ "
-            "บอกความรู้สึกที่เจาะจงกับเรื่องนี้ (เช่น เจ็บ อาย น้อยใจ เสียดาย กลัว) แบบพูดตรงๆ ไม่ใช้วลีสำเร็จรูป ไม่ลดทอนความรู้สึก")
-
-
 def build_prompt(history: list[dict], draft: dict, refs: list[dict], known: tuple | None = None) -> str:
     last = next((m["content"] for m in reversed(history) if m["sender"] == "user"), "")
     lines = _convo(history)
@@ -1004,7 +965,6 @@ def build_prompt(history: list[dict], draft: dict, refs: list[dict], known: tupl
     said_q = [p for m in history[-6:] if m["sender"] == "ai" for p in [m["content"]] if "?" in p or "ไหม" in p or "ยังไง" in p]
     if said_q:
         hints.append("คำถามที่บอทเพิ่งถามไปแล้ว (ห้ามถามซ้ำ): " + " / ".join(q[-80:] for q in said_q[-2:]))
-    vh = variety_hint(history)  # g10 สำคัญน้อยสุด: ใส่เฉพาะเมื่อยังเหลืองบ (ไม่เบียดแนวทาง/บทสนทนา)
     extra = []
     if draft.get("parts") and draft_trusted(draft):
         extra.append("ร่างของระบบ (ใช้ได้ถ้าตรงเรื่อง): " + " / ".join(draft["parts"])[:350])
@@ -1029,8 +989,6 @@ def build_prompt(history: list[dict], draft: dict, refs: list[dict], known: tupl
         extra.pop()
     while size() > PROMPT_BUDGET and len(lines) > 2:
         lines.pop(0)
-    if vh and size() + len(vh) <= PROMPT_BUDGET:
-        hints.append(vh)
     out = ["บทสนทนา (เก่า -> ใหม่)\n" + "\n".join(lines)]
     out += hints + extra
     out.append("ตอบเป็น JSON ตามรูปแบบ")
