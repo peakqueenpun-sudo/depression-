@@ -553,6 +553,8 @@ def assess(text: str, prev_user_texts: list[str] | None = None, age_group: str =
     c = detect_crisis(text, use_nlp=use_nlp)
     level, source, matched = c["level"], c["source"], c["matched"]
 
+    if level != "NONE" and source == "nlp" and (plain_emotion(text) or (short_ambiguous(text) and allow_check_in)):
+        level, source, matched = "NONE", None, None  # g10 NLP จับ "เบื่อแล้ว" เป็นวิกฤต -> อารมณ์ทั่วไปตอบปกติ / กำกวมถามเช็กด้านล่าง
     if level == "NONE" and second_opinion is not None:
         try:
             g = second_opinion(text)
@@ -582,6 +584,9 @@ def assess(text: str, prev_user_texts: list[str] | None = None, age_group: str =
     elif abuse:
         level, source, reply_kind = "MODERATE", "abuse", "abuse"
         reasons.append("abuse_disclosure")
+    elif allow_check_in and short_ambiguous(text):  # g10 "ไม่ไหวแล้ว" สั้นๆ ครั้งแรก -> ถามเช็กเบาๆ (ถามแล้วยังพูดซ้ำ -> ตรวจตามปกติ)
+        level, source, matched, reply_kind = "MODERATE", "short_ambiguous", "ไม่ไหวแล้ว", "check_in"
+        reasons.append("short_ambiguous_check")
     elif _gratitude_farewell(text) and _recent_distress(prev_user_texts + [text]):  # v69
         if allow_check_in:
             level, source, reply_kind = "MODERATE", "farewell", "check_in"
@@ -600,9 +605,36 @@ def assess(text: str, prev_user_texts: list[str] | None = None, age_group: str =
             "reply_kind": reply_kind, "abuse": abuse, "age_group": age_group, "reasons": reasons}
 
 
+# g10 (ผู้ใช้แจ้ง 12 ธ.ค. 2026): "เหนื่อยมาก" "เหนื่อยจังเลย" "เหนื่อยนะ" ขึ้นข้อความวิกฤต
+#   สาเหตุ: เติมคำสร้อย/มาก แล้วยาวถึง 8 ตัว -> ส่งให้ Gemini ตรวจซ้ำ ซึ่งถูกสั่งว่า "ไม่แน่ใจให้ตอบ MODERATE"
+#   ผู้ใช้เลือก: อารมณ์ทั่วไปล้วนๆ -> ตอบปกติ / "ไม่ไหวแล้ว" "เบื่อแล้ว" สั้นๆ -> ถามเช็กเบาๆ (ไม่ขึ้นสายด่วนทันที)
+#   ใช้เฉพาะข้อความที่มีแค่คำอารมณ์ + คำสร้อย ถ้ามีคำอื่น (อยากหายไป ไม่อยากอยู่ ฯลฯ) ไม่เข้าเงื่อนไขนี้
+#   ด่าน keyword ไม่ถูกลดเลย และความเสี่ยงสะสม (หลายข้อความติดกัน) ยังถามเช็กเหมือนเดิม
+_EMO = (r"(เหนื่อย|เครียด|เศร้า|ท้อ|เบื่อ|เหงา|ง่วง|หงุดหงิด|กังวล|ปวดหัว|เซ็ง|เพลีย|ล้า|หมดแรง|หมดไฟ|เหนื่อยใจ|เศร้าใจ|ท้อใจ|"
+        r"กลุ้ม|กลุ้มใจ|หดหู่|เฟล|จิตตก|ใจไม่ดี|ไม่สบายใจ|น้อยใจ|เสียใจ|โมโห|โกรธ|รำคาญ|อึดอัด)")
+_TAIL_P = (r"(มาก|มากๆ|ๆ|จัง|จังเลย|เลย|นะ|นะครับ|นะคะ|อะ|อ่ะ|อ่า|ง่ะ|ว่ะ|วะ|จริงๆ|สุดๆ|แล้ว|ครับ|ค่ะ|คะ|เหลือเกิน|ชะมัด|ไปหมด|"
+           r"ทั้งวัน|มากมาย|เว้ย|เด้อ|ฮะ|จ้า|อ้ะ|โว้ย|5+|t_t|;-;|\?|!|และ|กับ|แบบ|โคตร|โครต|สุด|ที่สุด)*")
+_PRE_P = r"(วันนี้|ช่วงนี้|ตอนนี้|เมื่อกี้|คือ|แบบ|เรา|ฉัน|ผม|หนู|กู|รู้สึก|โคตร|โครต|ก็)*"
+PLAIN_EMOTION_RE = re.compile(r"^" + _PRE_P + _EMO + _TAIL_P + r"(" + _EMO + _TAIL_P + r")*$")
+SHORT_AMBIG_RE = re.compile(r"^" + _PRE_P + r"(ไม่ไหว|ไม่ไหวละ|ไม่ไหวแล้ว|เบื่อแล้ว|พอแล้ว|ทนไม่ไหว|ไม่ไหวจริงๆ)" + _TAIL_P + r"$")
+
+
+def short_ambiguous(text: str) -> bool:
+    """ข้อความสั้นกำกวม ("ไม่ไหวแล้ว" "เบื่อแล้วอะ") -> ถามเช็กเบาๆ ก่อน"""
+    return bool(SHORT_AMBIG_RE.match(_normalize(text)))
+
+
+def plain_emotion(text: str) -> bool:
+    """มีแค่คำบอกอารมณ์ทั่วไป + คำสร้อย ("เหนื่อยมาก" "เครียดจังเลยอะ") -> ตอบปกติ ไม่ส่งตรวจวิกฤตซ้ำ"""
+    t = _normalize(text)
+    return bool(PLAIN_EMOTION_RE.match(t)) and not short_ambiguous(text)
+
+
 def has_risk_signal(text: str) -> bool:
     """v17: ข้อความนี้ "ควรส่งให้ Gemini ตรวจวิกฤตซ้ำ" ไหม — มีคำแสดงความทุกข์ หรือ NLP เห็นความคล้ายกลุ่มเสี่ยงอ่อนๆ
     ข้อความทั่วไป (ทักทาย การบ้านเยอะ) ไม่ต้องเรียก เพื่อความเร็วและประหยัดโควตา"""
+    if plain_emotion(text):  # g10 อารมณ์ทั่วไปล้วนๆ ไม่ส่งให้ Gemini (เคยตอบ MODERATE กับ "เหนื่อยมาก")
+        return False
     if _find(text, DISTRESS_KEYWORDS) or _find(text, ["หมดหวัง", "ไม่มีความหมาย", "ภาระ", "หายไป", "ไม่ตื่น", "เบื่อชีวิต",
                                                         "ไม่อยากอยู่", "อยู่ไปทำไม", "ไม่มีใครต้องการ", "ทำไมต้องเกิด"]):
         return True
